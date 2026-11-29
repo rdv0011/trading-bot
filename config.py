@@ -287,6 +287,16 @@ TREND_FILTER_EMA_PERIOD = 50                  # EMA period for trend detection
 TREND_FILTER_EMA_SLOPE_LOOKBACK = 20        # EMA slope lookback in bars (EMA_now vs EMA N bars ago)
 TREND_FILTER_REQUIRE_ALIGNMENT = True         # require signal direction = trend direction
 
+# ── Market Structure Drift Detection ───────────────────────────────────────
+# Detects when the underlying market structure (feature distributions, prediction
+# magnitudes, volatility regime) has shifted enough to invalidate the frozen full-history
+# tactical model. When drift exceeds thresholds, the bot automatically retrains on the
+# recent window so signals recover.
+DRIFT_DETECT_PSI_THRESHOLD = 0.25          # Population Stability Index > this = significant feature shift
+MIN_PREDICTION_MAGNITUDE = 0.005           # |prediction| below this indicates compression toward zero
+PERFORMANCE_DECAY_WIN_RATE = 0.30         # rolling win rate below this triggers decay detection
+
+
 # ── Cost-to-Edge Optimization ───────────────────────────────────────────
 COST_TRACKING_ENABLED = _get_bool("COST_TRACKING_ENABLED", True)        # track realized vs expected costs
 COST_STAKE_POWER_ADJUST = _get_bool("COST_STAKE_POWER_ADJUST", True)    # adjust confidence power by cost_ratio

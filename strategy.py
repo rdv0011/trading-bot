@@ -9,6 +9,7 @@ from typing import Dict, List, Any, Optional, Tuple
 from datetime import datetime, timedelta
 from pathlib import Path
 import json
+from collections import deque
 import time
 import signal
 import logging
@@ -52,6 +53,7 @@ from config import (
     LIQ_EXIT_ADAPTIVE_QUANTILE, LIQ_EXIT_ADAPTIVE_MIN_USD, LIQ_EXIT_ADAPTIVE_MAX_USD,
     LIQ_EXIT_GRACE_PERIOD_MIN, LIQ_EXIT_TREND_RELAX_ENABLED, LIQ_EXIT_TREND_RELAX_MULT,
     TREND_FILTER_ENABLED, TREND_FILTER_EMA_PERIOD, TREND_FILTER_REQUIRE_ALIGNMENT,
+    DRIFT_DETECT_PSI_THRESHOLD, MIN_PREDICTION_MAGNITUDE, PERFORMANCE_DECAY_WIN_RATE,
     CONFIRM_15M_ENABLED, CONFIRM_15M_TF, CONFIRM_15M_LIMIT, CONFIRM_15M_RSI_PERIOD,
     CONFIRM_15M_RSI_MIN_LONG, CONFIRM_15M_RSI_MAX_LONG, CONFIRM_15M_RSI_MIN_SHORT,
     CONFIRM_15M_RSI_MAX_SHORT, CONFIRM_15M_VOLUME_MIN_ZSCORE, CONFIRM_15M_MOMENTUM_MIN,
@@ -65,6 +67,89 @@ from data import (make_features_df, make_labels_df,
                   compute_atr_from_klines, compute_vol_ratio_from_klines,
                   compute_rsi, compute_momentum, compute_volume_zscore,
                   classify_vol_state, classify_abs_vol_state)
+
+
+# ── Market Structure Drift Detection ────────────────────────────────────────
+# Detects when the underlying market structure has shifted enough to invalidate the
+# frozen full-history tactical model. When drift exceeds thresholds, the bot
+# automatically retrains on the recent window so signals recover.
+class DriftDetector:
+    """Lightweight detector for market structure shifts that invalidate the frozen full-history tactical model."""
+    
+    def __init__(self, feature_cols: Optional[List[str]] = None):
+        self.feature_cols = feature_cols or []
+        self.feature_buffer = deque(maxlen=600)   # recent feature rows per iteration
+        self.pred_buffer = deque(maxlen=200)      # recent predictions
+        self.trade_buffer = deque(maxlen=200)     # recent closed trades (pnl sign)
+        self.drift_count = 0
+    
+    @property
+    def current_window(self):
+        return pd.DataFrame()
+    
+    def reset(self):
+        """Clear all buffers after a retrain so drift must re-accumulate."""
+        self.feature_buffer.clear()
+        self.pred_buffer.clear()
+        self.trade_buffer.clear()
+        self.drift_count = 0
+    
+    def update(self, row: pd.Series, pred: float):
+        """Append latest row features and prediction to buffers."""
+        feats_row = {f: row.get(f, 0) for f in self.feature_cols if f in row.columns}
+        self.feature_buffer.append(feats_row)
+        self.pred_buffer.append(pred)
+    
+    def check_drift(self, rolling_trades=None) -> bool:
+        """Return True if any drift threshold is exceeded."""
+        self.drift_count = 0
+        if len(self.pred_buffer) < 10 or len(self.feature_buffer) < 50:
+            return False
+        
+        # 1. Feature distribution shift (PSI-like): compare most recent 100 rows vs previous 200
+        if len(self.feature_buffer) >= 300:
+            recent_features = pd.DataFrame(list(self.feature_buffer)[-100:])
+            prior_features = pd.DataFrame(list(self.feature_buffer)[-200:-100])
+            
+            psi_total = 0.0
+            for feat in list(self.feature_cols)[:8]:  # top 8 numeric features
+                if feat not in prior_features.columns or feat not in recent_features.columns:
+                    continue
+                ref = prior_features[feat].fillna(0)
+                tgt = recent_features[feat].fillna(0)
+                if len(ref) == 0 or len(tgt) == 0:
+                    continue
+                breakpoints = np.unique(np.percentile(ref, np.linspace(0, 100, 11)))
+                psi = 0.0
+                for b in breakpoints:
+                    target_prop = float((tgt <= b).mean())
+                    reference_prop = float((ref <= b).mean())
+                    if target_prop > 0 and reference_prop > 0:
+                        psi += (target_prop - reference_prop) * np.log(target_prop / reference_prop)
+                psi_total += abs(psi)
+            
+            if psi_total > DRIFT_DETECT_PSI_THRESHOLD:
+                self.drift_count += 1
+                log_debug(f"Drift detected (feature PSI total={psi_total:.3f})")
+        
+        # 2. Prediction magnitude decay (compression toward zero)
+        if len(self.pred_buffer) >= 20:
+            recent_preds = list(self.pred_buffer)[-20:]
+            mean_abs = float(np.mean([abs(p) for p in recent_preds]))
+            if mean_abs < MIN_PREDICTION_MAGNITUDE:
+                self.drift_count += 1
+                log_debug(f"Prediction compression: mean |pred|={mean_abs:.6f}")
+        
+        # 3. Performance decay (rolling win rate)
+        if rolling_trades and len(rolling_trades) >= 20:
+            recent_trades = rolling_trades[-20:]
+            wins = sum(1 for t in recent_trades if t.get('pnl', 0) > 0)
+            win_rate = wins / len(recent_trades)
+            if win_rate < PERFORMANCE_DECAY_WIN_RATE * 0.7:
+                self.drift_count += 1
+                log_debug(f"Performance decay: win_rate={win_rate:.3f}")
+        
+        return self.drift_count > 0
 
 
 # ── Flag Reader (runtime overrides → injected cfg → module config) ─────
@@ -222,6 +307,10 @@ class DualMLStrategy:
 
         # Adaptive extreme volatility threshold state
         self.vol_ratio_history: List[float] = []
+
+        # Market structure drift detection state
+        self._drift = DriftDetector(feature_cols)
+        self._rolling_trades: List[Dict] = []
 
         # Adaptive spread/depth threshold state
         self.spread_history: List[float] = []
@@ -1153,6 +1242,17 @@ class DualMLStrategy:
         # Stash latest ATR14 for the trailing stop (Phase 2)
         self._last_atr14 = float(df_feat.iloc[-1].get("atr14", 0.0) or 0.0)
         last_row = df_feat.iloc[-1]
+        
+        # ── Market Structure Drift Detection ─────────────────────────────
+        # Track prediction distribution for drift detection
+        self._drift.update(last_row, pred)
+        if self._drift.check_drift(self._rolling_trades):
+            log_warning("Market structure drift detected → retraining tactical model")
+            self._retrain_tactical(df_tactical)
+            self.candles_since_retrain = 0
+            self.pred_history.clear()
+            self._drift.reset()
+            self._drift.reset()
 
         # Meta-params refresh (heuristic-based, no strategic model)
         # Update every iteration since it's cheap
@@ -2755,7 +2855,7 @@ class DualMLStrategy:
                 f"financing={financing:.4f} expected_profit={avg_expected_profit:.4f}"
             )
 
-        # Circuit breaker: track daily PnL and consecutive losses
+                # Circuit breaker: track daily PnL and consecutive losses
         self._daily_pnl += raw_pnl
         if raw_pnl < 0:
             self._consecutive_losses += 1
@@ -2763,6 +2863,11 @@ class DualMLStrategy:
         else:
             self._consecutive_losses = 0
             log_debug(f"[CIRCUIT BREAKER] Winning trade, consecutive losses reset to 0")
+
+        # ── Rolling trade history for drift detection ─────────────────────
+        self._rolling_trades.append({"pnl": raw_pnl, "reason": reason})
+        if len(self._rolling_trades) > 100:
+            self._rolling_trades = self._rolling_trades[-100:]
 
         log_info(f"LIVE EXIT {reason.upper()} @ {actual_fill:.2f}")
 
