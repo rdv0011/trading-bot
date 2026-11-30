@@ -897,34 +897,37 @@ class DualMLStrategy:
         from model import CatBoostModel
         if not self.model_dir:
             return
-        for model_type in ("tactical", "strategic"):
-            current = getattr(self, f"{model_type}_model")
-            if current is None:
-                continue
-            meta_path = Path(self.model_dir) / f"model_{model_type}_meta.json"
-            if not meta_path.exists():
-                continue
-            try:
-                with open(meta_path) as f:
-                    frozen_saved_at = json.load(f).get("saved_at")
-            except (json.JSONDecodeError, OSError):
-                continue
-            if not frozen_saved_at or frozen_saved_at == self._last_saved_at.get(model_type):
-                continue
-            try:
-                fresh = CatBoostModel(model_type=model_type, model_dir=self.model_dir)
-                fresh.load()
-            except Exception as e:
-                log_warning(f"Hot-swap {model_type} model failed: {e}")
-                continue
-            setattr(self, f"{model_type}_model", fresh)
-            self._last_saved_at[model_type] = frozen_saved_at
-            log_info(f"Hot-swapped {model_type} model (saved_at={frozen_saved_at})")
-            if model_type == "tactical":
-                new_feats = list((fresh.metadata or {}).get("feature_cols", []))
-                if new_feats:
-                    self.feature_cols = new_feats
-                    self.candles_since_retrain = self.retrain_every
+        # Only refresh tactical model; strategic model was removed in Phase 1
+        # (strategic model was deprecated and eliminated — no disk artifacts,
+        # no hot-swap, no mid-trade state changes).
+        model_type = "tactical"
+        current = getattr(self, f"{model_type}_model", None)
+        if current is None:
+            return
+        meta_path = Path(self.model_dir) / f"model_{model_type}_meta.json"
+        if not meta_path.exists():
+            return
+        try:
+            with open(meta_path) as f:
+                frozen_saved_at = json.load(f).get("saved_at")
+        except (json.JSONDecodeError, OSError):
+            return
+        if not frozen_saved_at or frozen_saved_at == self._last_saved_at.get(model_type):
+            return
+        try:
+            fresh = CatBoostModel(model_type=model_type, model_dir=self.model_dir)
+            fresh.load()
+        except Exception as e:
+            log_warning(f"Hot-swap {model_type} model failed: {e}")
+            return
+        setattr(self, f"{model_type}_model", fresh)
+        self._last_saved_at[model_type] = frozen_saved_at
+        log_info(f"Hot-swapped {model_type} model (saved_at={frozen_saved_at})")
+        if model_type == "tactical":
+            new_feats = list((fresh.metadata or {}).get("feature_cols", []))
+            if new_feats:
+                self.feature_cols = new_feats
+                self.candles_since_retrain = self.retrain_every
 
     def _install_shutdown_signal_handlers(self) -> None:
         """Close positions on SIGTERM/SIGHUP so the exchange is never left orphaned.
