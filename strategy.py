@@ -96,7 +96,9 @@ class DriftDetector:
     
     def update(self, row: pd.Series, pred: float):
         """Append latest row features and prediction to buffers."""
-        feats_row = {f: row.get(f, 0) for f in self.feature_cols if f in row.columns}
+        # `row` is a pandas Series (one feature row); Series has .index, not .columns.
+        row_index = row.index
+        feats_row = {f: row.get(f, 0) for f in self.feature_cols if f in row_index}
         self.feature_buffer.append(feats_row)
         self.pred_buffer.append(pred)
     
