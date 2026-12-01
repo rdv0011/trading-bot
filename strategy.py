@@ -299,6 +299,7 @@ class DualMLStrategy:
         # Phase 2 adaptive threshold state
         self.pred_history: List[float] = []
         self._last_tactical_pred: float = 0.0
+        self._nan_pred_count: int = 0  # Track consecutive NaN predictions
 
         # Adaptive liquidity threshold state
         self.trade_intensity_history: List[float] = []
@@ -1210,7 +1211,7 @@ class DualMLStrategy:
                 ema_series = close_prices.ewm(span=ema_period, adjust=False).mean()
                 ema = ema_series.iloc[-1]
                 current_price = close_prices.iloc[-1]
-                slope_lookback = int(_cfg_flag("TREND_FILTER_EMA_SLOPE_LOOKBACK", 20, self.config))
+                slope_lookback = int(_cfg_flag("TREND_FILTER_EMA_SLOPE_LOOKBACK", 50, self.config))  # Increased from 20 to 50
                 ema_prev = ema_series.iloc[-1 - slope_lookback] if len(ema_series) > slope_lookback else ema
                 ema_slope = ema - ema_prev
                 # Slope-aware trend: price must be on the "correct" side of the EMA
@@ -1221,6 +1222,9 @@ class DualMLStrategy:
                 elif current_price < ema and ema_slope < 0:
                     trend_direction = "down"
                 else:
+                    trend_direction = "neutral"
+                # Only allow trading if the slope magnitude is significant
+                if abs(ema_slope) < 0.5 * self._last_atr14:  # EMA slope magnitude must be significant
                     trend_direction = "neutral"
                 log_debug(
                     f"[TREND FILTER] EMA({ema_period})={ema:.2f}, price={current_price:.2f}, "
@@ -1380,9 +1384,18 @@ class DualMLStrategy:
                 else "liq_gate" if liq_blocked
                 else "halt_regime" if self.current_meta.get("regime") == "halt"
                 else "chop_gate" if self.current_meta.get("regime") == "chop"
-                else "below_thr" if not np.isnan(pred) and abs(pred) <= thr
+                else "below_thr" if np.isnan(pred) or abs(pred) <= thr
                 else "nan_pred"
             )
+
+            # Log offending feature values when absolute volume collapses below critical threshold.
+            if abs_vol_ratio < float(_cfg_flag("ABS_VOL_RATIO_CRITICAL", 0.10, self.config)):
+                row_vals = last_row.to_dict()
+                log_debug(
+                    f"[{self._iteration}] abs_vol_ratio={abs_vol_ratio:.3f} "
+                    f"<critical={float(_cfg_flag('ABS_VOL_RATIO_CRITICAL', 0.10, self.config)):.3f}; "
+                    f"offending features: {row_vals}"
+                )
             thr_detail = ""
             vol_detail = ""
             if thr_mode == "adapt":
@@ -1393,6 +1406,16 @@ class DualMLStrategy:
                 vq = int(_cfg_flag("ADAPTIVE_VOL_QUANTILE", 0.95, self.config) * 100)
                 vlookback = _cfg_flag("ADAPTIVE_VOL_LOOKBACK", 200, self.config)
                 vol_detail = f" q{vq} lookback={vlookback} hist={len(self.vol_ratio_history)}"
+            if np.isnan(pred):
+                self._nan_pred_count += 1
+            else:
+                self._nan_pred_count = 0
+
+            if self._nan_pred_count > 5:
+                log_warning(
+                    f"High NaN prediction frequency: {self._nan_pred_count} consecutive NaN preds at iter={self._iteration}"
+                )
+
             log_info(
                 f"DECISION iter={self._iteration} pred={pred:+.6f} "
                 f"thr={thr:.6f}({thr_mode}{thr_detail}) regime={regime} vol={vol_ratio:.2f}({vol_state}{vol_detail}) "
@@ -1505,6 +1528,22 @@ class DualMLStrategy:
             )
 
     # ── Confidence-Weighted Position Sizing ──────────────────────────────
+    def _atr_based_risk_position(self, equity: float, stop_loss_frac: float,
+                                 atr14: float, price: float) -> float:
+        """Compute position size from ATR-based risk (1% of equity per trade).
+
+        Improvement #8: position_size = equity * risk_pct / (stop_loss_distance / price)
+        stop_loss_distance = max(stop_loss_frac * price, atr14 * stop_loss_mult)
+
+        Uses 1% risk per trade as the baseline risk control.
+        """
+        risk_pct = 0.01  # 1% risk per trade
+        if price <= 0 or stop_loss_frac <= 0:
+            return 0.0
+        sl_distance = max(stop_loss_frac * price, atr14 * stop_loss_frac)
+        position_size = equity * risk_pct / (sl_distance / price)
+        return float(position_size)
+
     def _confidence_scaled_stake(self, base_stake: float, pred: float, threshold: float,
                                   abs_vol_ratio: float = 1.0) -> float:
         """Scale stake fraction by prediction confidence and volatility.
@@ -1633,8 +1672,18 @@ class DualMLStrategy:
             log_debug(f"GATE depth: {side_depth:.0f} < {min_depth:.0f} ({depth_mode})")
             return "depth"
         
-        # Vanish check (ENTRY-specific threshold)
-        if snap["vanish_pct"] > float(_cfg_flag("LIQ_ENTRY_MAX_VANISH_PCT", 50.0, self.config)):
+        # Market-based dynamic vanish threshold
+        base_threshold = 50.0
+        alpha = 0.5
+        base_atr = 200.0  # example base ATR where threshold is 50%
+        atr14 = self._last_atr14  # float, must be available
+        if atr14 is None or atr14 <= 0:
+            dynamic_threshold = base_threshold
+        else:
+            dynamic_threshold = base_threshold * (1 + alpha * (base_atr - atr14) / max(1, atr14))
+        # Ensure dynamic_threshold is within reasonable bounds
+        dynamic_threshold = max(10.0, min(100.0, dynamic_threshold))
+        if snap["vanish_pct"] > float(dynamic_threshold):
             return "vanish"
         
         # Orderbook imbalance check (bid/ask depth ratio)
@@ -2433,11 +2482,20 @@ class DualMLStrategy:
 
     def _enter_position(self, side: str, price: float, timestamp: datetime, pred: float = 0.0, threshold: float = 0.0, abs_vol_ratio: float = 1.0) -> None:
         """Open new position with optional confidence-weighted stake scaling."""
+        # ATR-based risk position sizing (improvement #8)
+        atr14_val = getattr(self, '_last_atr14', 0.0)
+        price_val = float(price)
+        # Position size from ATR-based risk model (1% equity risk per trade)
+        position_size = self._atr_based_risk_position(equity=self.broker.get_equity(),
+                                                       stop_loss_frac=self.current_meta.get("stop_loss_frac", STOP_LOSS_FRAC_DEFAULT),
+                                                       atr14=atr14_val, price=price_val)
         base_stake_frac = (
             self.current_meta["stake_long_frac"]
             if side == "long"
             else self.current_meta["stake_short_frac"]
         )
+        stake_frac = base_stake_frac * position_size
+
         leverage = self.current_meta["recommended_leverage"]
 
         # Confidence-weighted scaling (Improvement 1) + dynamic sizing

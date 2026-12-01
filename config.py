@@ -128,7 +128,7 @@ INITIAL_EQUITY = 1.0          # Start with 1.0 (100%)
 # the live model retrained every ~10 min DOES signal (observed: live saw ~28
 # entry episodes over 2 days, default sim saw 0). The sim therefore must
 # retrain far more often than 100 candles to mirror live's behavior.
-WALKFORWARD_RETRAIN_EVERY = 0    # how often LIVE retrains, in live iterations (set 0 to disable)
+WALKFORWARD_RETRAIN_EVERY = 24     # how often LIVE retrains, in live iterations (~1h at --sleep 60)
 WALKFORWARD_RETRAIN_EVERY_CANDLES = 1   # how often SIM retrains, in 15m candles (mirrors live)
 
 # Live model hot-swap: reload tactical/strategic models from disk this often
@@ -143,8 +143,8 @@ PARALLEL_FETCH_WORKERS = 3            # ThreadPoolExecutor workers for parallel 
 # ── Adaptive Threshold (Phase 2) ───────────────────────────────────────
 ADAPTIVE_THRESHOLD_ENABLED = _get_bool("ADAPTIVE_THRESHOLD_ENABLED", True)
 ADAPTIVE_LOOKBACK = 200               # rolling window of recent predictions
-ADAPTIVE_QUANTILE = 0.95              # threshold = this percentile of |preds|
-ADAPTIVE_MIN_THRESHOLD = 0.002        # floor so threshold never goes too low
+ADAPTIVE_QUANTILE = 0.80              # threshold = this percentile of |preds|
+ADAPTIVE_MIN_THRESHOLD = 0.0005        # floor so threshold never goes too low
 ADAPTIVE_MAX_THRESHOLD = 0.02         # ceiling so threshold never goes too high
 
 # ── Adaptive Liquidity Threshold (Phase 2b) ──────────────────────────────
@@ -189,7 +189,7 @@ TRAILING_SL_UPDATE_THRESHOLD = 0.002  # 0.2% min move to trigger exchange SL/TP 
 GATE_EXTREME_VOL = _get_bool("GATE_EXTREME_VOL", True)               # block entries when vol_state = extreme
 EXTREME_VOL_RATIO = 1.8               # vol_12 / vol_48 above this = extreme (fallback when adaptive disabled)
 GATE_ABS_VOL_ENABLED = _get_bool("GATE_ABS_VOL_ENABLED", True)       # block entries when absolute volume drops
-ABS_VOL_RATIO_CRITICAL = 0.10             # ratio below this = absolute volume drop (10% of median)
+ABS_VOL_RATIO_CRITICAL = 0.05             # ratio below this = absolute volume drop (10% of median)
 ABS_VOL_RATIO_ROLLING_WINDOW = 48          # rolling window for median (candles)
 
 # ── Liquidity Recorder + Gates (Phase 1-2, Option B) ───────────────────
@@ -293,7 +293,7 @@ TREND_FILTER_REQUIRE_ALIGNMENT = True         # require signal direction = trend
 # tactical model. When drift exceeds thresholds, the bot automatically retrains on the
 # recent window so signals recover.
 DRIFT_DETECT_PSI_THRESHOLD = 0.25          # Population Stability Index > this = significant feature shift
-MIN_PREDICTION_MAGNITUDE = 0.005           # |prediction| below this indicates compression toward zero
+MIN_PREDICTION_MAGNITUDE = 0.010           # |prediction| below this indicates compression toward zero (raised 0.005→0.008; walk-forward is now primary adaptation, drift is secondary)
 PERFORMANCE_DECAY_WIN_RATE = 0.30         # rolling win rate below this triggers decay detection
 
 
@@ -316,12 +316,12 @@ CONFIRM_15M_ENABLED = _get_bool("CONFIRM_15M_ENABLED", True)
 CONFIRM_15M_TF = "15m"                 # confirmation timeframe
 CONFIRM_15M_LIMIT = 200                # candles of 15m data to fetch (~50h)
 CONFIRM_15M_RSI_PERIOD = 14            # RSI lookback for confirmation
-CONFIRM_15M_RSI_MIN_LONG = 30.0        # RSI must be above this (not oversold) for long
+CONFIRM_15M_RSI_MIN_LONG = 50.0        # RSI must be above this (not oversold) for long
 CONFIRM_15M_RSI_MAX_LONG = 70.0        # RSI must be below this (not overbought) for long
 CONFIRM_15M_RSI_MIN_SHORT = 30.0       # RSI must be above this for short
-CONFIRM_15M_RSI_MAX_SHORT = 70.0       # RSI must be below this (not overbought) for short
-CONFIRM_15M_VOLUME_MIN_ZSCORE = 1.0    # require volume spike above this z-score
-CONFIRM_15M_MOMENTUM_MIN = 0.0005      # min abs momentum (|pct_change|) required
+CONFIRM_15M_RSI_MAX_SHORT = 50.0       # RSI must be below this (not overbought) for short
+CONFIRM_15M_VOLUME_MIN_ZSCORE = 0.5    # require volume spike above this z-score
+CONFIRM_15M_MOMENTUM_MIN = 0.0002      # min abs momentum (|pct_change|) required
 
 # ── Circuit Breaker (Risk Management) ────────────────────────────────────
 CIRCUIT_BREAKER_ENABLED = _get_bool("CIRCUIT_BREAKER_ENABLED", True)      # enable circuit breaker
@@ -348,7 +348,7 @@ ADOPT_EXISTING_POSITION = _get_bool("ADOPT_EXISTING_POSITION", True)
 #
 # When abs_vol_ratio is critical, regime detection forces "halt" and the
 # strategy blocks entries / exits positions.
-ABS_VOL_RATIO_CRITICAL = 0.10             # ratio below this = absolute volume drop
+ABS_VOL_RATIO_CRITICAL = 0.05             # ratio below this = absolute volume drop
 ABS_VOL_RATIO_ROLLING_WINDOW = 48          # rolling window for median (candles)
 
 # ── Signal Thresholds ──────────────────────────────────────────────────
@@ -357,7 +357,7 @@ ABSOLUTE_THRESHOLD = 0.006          # Minimum prediction to trigger LONG (fallba
 ABSOLUTE_THRESHOLD_SHORT = 0.003    # Minimum prediction magnitude to trigger SHORT — LOWERED
 
 # Adaptive threshold bounds
-ADAPTIVE_MIN_THRESHOLD = 0.001      # floor so threshold never goes too low — LOWERED from 0.002
+ADAPTIVE_MIN_THRESHOLD = 0.0005      # floor so threshold never goes too low — LOWERED from 0.002
 ADAPTIVE_MAX_THRESHOLD = 0.02       # ceiling so threshold never goes too high
 
 # ── Logging ────────────────────────────────────────────────────────────

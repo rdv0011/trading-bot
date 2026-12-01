@@ -239,7 +239,12 @@ def adaptive_threshold(
     if preds is None or len(preds) == 0:
         return round(float(fallback), 6)
 
-    recent = pd.Series(preds).tail(lookback).dropna().abs()
+    recent = pd.Series(preds).tail(lookback)
+    # Guard: drop both NaN and non-finite (±inf) predictions so a single bad
+    # feature row (e.g. during an abs_vol volume vacuum) can never poison the
+    # percentile-based threshold. Preds must be finite to participate.
+    recent = recent[np.isfinite(recent.values)] if len(recent) else recent
+    recent = recent.abs()
     if len(recent) < 20:
         return round(float(fallback), 6)
 
@@ -544,8 +549,16 @@ def compute_rsi(close: pd.Series, period: int = 14) -> pd.Series:
     loss = -delta.clip(upper=0)
     avg_gain = gain.ewm(alpha=1.0 / period, adjust=False).mean()
     avg_loss = loss.ewm(alpha=1.0 / period, adjust=False).mean()
+
+    # Guard against division by zero when prices are flat (avg_loss == 0).
+    # If avg_loss == 0 and avg_gain > 0 -> RSI = 100 (all gains).
+    # If avg_loss == 0 and avg_gain == 0 -> flat market -> neutral RSI = 50.
+    # Avoids NaN propagation into features during low-vol/abs_vol vacuums.
     rs = avg_gain / avg_loss.replace(0, np.nan)
     rsi = 100 - (100 / (1 + rs))
+
+    # Fill NaN from zero-loss windows with neutral value; clamp to [0, 100].
+    rsi = rsi.fillna(50.0).clip(0.0, 100.0)
     return rsi
 
 
@@ -571,15 +584,16 @@ def compute_volume_zscore(volume: pd.Series) -> float:
         volume: Series of volume values
 
     Returns:
-        z-score (float); returns 0.0 if insufficient data
+        z-score (float); returns 0.0 if insufficient data or degenerate stats
     """
     if volume is None or len(volume) < 2:
         return 0.0
     mean = volume.mean()
     std = volume.std()
-    if std == 0 or np.isnan(std):
+    if std == 0 or not np.isfinite(std) or not np.isfinite(mean):
         return 0.0
-    return float((volume.iloc[-1] - mean) / std)
+    z = float((volume.iloc[-1] - mean) / std)
+    return z if np.isfinite(z) else 0.0
 
 
 # ── Label Generation (Future Return) ───────────────────────────────────
