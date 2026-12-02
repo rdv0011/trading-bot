@@ -1259,7 +1259,11 @@ class DualMLStrategy:
             log_warning("Market structure drift detected → retraining tactical model")
             self._retrain_tactical(df_tactical)
             self.candles_since_retrain = 0
-            self.pred_history.clear()
+            # Only clear prediction history when drift is severe (multiple simultaneous
+            # signals). A single condition (e.g. minor prediction compression) should not
+            # reset the adaptive threshold; the walk-forward retrain handles adaptation.
+            if self._drift.drift_count >= 2:
+                self.pred_history.clear()
             self._drift.reset()
             self._drift.reset()
 
@@ -1674,15 +1678,15 @@ class DualMLStrategy:
         
         # Market-based dynamic vanish threshold
         base_threshold = 50.0
-        alpha = 0.5
-        base_atr = 200.0  # example base ATR where threshold is 50%
+        alpha = 0.3
+        base_atr = 350.0  # example base ATR where threshold is 50% (higher = more tolerant)
         atr14 = self._last_atr14  # float, must be available
         if atr14 is None or atr14 <= 0:
             dynamic_threshold = base_threshold
         else:
             dynamic_threshold = base_threshold * (1 + alpha * (base_atr - atr14) / max(1, atr14))
         # Ensure dynamic_threshold is within reasonable bounds
-        dynamic_threshold = max(10.0, min(100.0, dynamic_threshold))
+        dynamic_threshold = max(20.0, min(75.0, dynamic_threshold))
         if snap["vanish_pct"] > float(dynamic_threshold):
             return "vanish"
         
@@ -2469,7 +2473,7 @@ class DualMLStrategy:
         if side == "long":
             rsi_ok = (rsi_last >= CONFIRM_15M_RSI_MIN_LONG) and (rsi_last <= CONFIRM_15M_RSI_MAX_LONG)
         else:  # short
-            rsi_ok = (rsi_last >= CONFIRM_15M_RSI_MAX_SHORT) or (rsi_last <= CONFIRM_15M_RSI_MIN_SHORT)
+            rsi_ok = (rsi_last <= CONFIRM_15M_RSI_MAX_SHORT) and (rsi_last >= CONFIRM_15M_RSI_MIN_SHORT)
 
         # Momentum must be aligned with the signal direction (not just abs magnitude).
         mom_ok = (
