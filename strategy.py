@@ -1232,7 +1232,7 @@ class DualMLStrategy:
                 )
 
         # Use separate short threshold
-        short_thr = float(_cfg_flag("ABSOLUTE_THRESHOLD_SHORT", 0.003, self.config))
+        short_thr = float(_cfg_flag("ABSOLUTE_THRESHOLD_SHORT", 0.0005, self.config))
 
         # Apply trend filter if enabled
         require_alignment = _cfg_flag("TREND_FILTER_REQUIRE_ALIGNMENT", True, self.config)
