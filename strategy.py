@@ -2528,6 +2528,16 @@ class DualMLStrategy:
         )
         vol_ok = vol_zscore_15m >= CONFIRM_15M_VOLUME_MIN_ZSCORE
 
+        # DEBUG diagnostics: which of the three Phase-3 checks failed
+        print(
+            f"[phase3 DEBUG] side={side} rsi_last={rsi_last:.4f} "
+            f"rsi_ok={rsi_ok} (rsi_min={rsi_min_short if side != 'long' else rsi_min_long}, "
+            f"rsi_max={rsi_max_short if side != 'long' else rsi_max_long}) "
+            f"mom_last={mom_last:.6f} mom_ok={mom_ok} "
+            f"vol_zscore={vol_zscore_15m:.4f} vol_ok={vol_ok}",
+            flush=True,
+        )
+
         return rsi_ok and mom_ok and vol_ok
 
     def _enter_position(self, side: str, price: float, timestamp: datetime, pred: float = 0.0, threshold: float = 0.0, abs_vol_ratio: float = 1.0) -> None:
