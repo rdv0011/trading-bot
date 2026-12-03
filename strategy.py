@@ -67,6 +67,7 @@ from data import (make_features_df, make_labels_df,
                   compute_atr_from_klines, compute_vol_ratio_from_klines,
                   compute_rsi, compute_momentum, compute_volume_zscore,
                   classify_vol_state, classify_abs_vol_state)
+from param_adaptor import ParameterAdaptor
 
 
 # ── Market Structure Drift Detection ────────────────────────────────────────
@@ -102,11 +103,24 @@ class DriftDetector:
         self.feature_buffer.append(feats_row)
         self.pred_buffer.append(pred)
     
-    def check_drift(self, rolling_trades=None) -> bool:
-        """Return True if any drift threshold is exceeded."""
+    def check_drift(self, rolling_trades=None, psi_threshold=None,
+                    pred_mag_min=None, perf_decay_win_rate=None) -> bool:
+        """Return True if any drift threshold is exceeded.
+
+        Optional adapted thresholds override the config constants; when None,
+        the module-level config constants are used (preserving legacy behavior).
+        """
         self.drift_count = 0
         if len(self.pred_buffer) < 10 or len(self.feature_buffer) < 50:
             return False
+
+        # Use adapted thresholds if provided, else fallback to config constants
+        if psi_threshold is None:
+            psi_threshold = DRIFT_DETECT_PSI_THRESHOLD
+        if pred_mag_min is None:
+            pred_mag_min = MIN_PREDICTION_MAGNITUDE
+        if perf_decay_win_rate is None:
+            perf_decay_win_rate = PERFORMANCE_DECAY_WIN_RATE
         
         # 1. Feature distribution shift (PSI-like): compare most recent 100 rows vs previous 200
         if len(self.feature_buffer) >= 300:
@@ -130,7 +144,7 @@ class DriftDetector:
                         psi += (target_prop - reference_prop) * np.log(target_prop / reference_prop)
                 psi_total += abs(psi)
             
-            if psi_total > DRIFT_DETECT_PSI_THRESHOLD:
+            if psi_total > psi_threshold:
                 self.drift_count += 1
                 log_debug(f"Drift detected (feature PSI total={psi_total:.3f})")
         
@@ -138,7 +152,7 @@ class DriftDetector:
         if len(self.pred_buffer) >= 20:
             recent_preds = list(self.pred_buffer)[-20:]
             mean_abs = float(np.mean([abs(p) for p in recent_preds]))
-            if mean_abs < MIN_PREDICTION_MAGNITUDE:
+            if mean_abs < pred_mag_min:
                 self.drift_count += 1
                 log_debug(f"Prediction compression: mean |pred|={mean_abs:.6f}")
         
@@ -147,8 +161,9 @@ class DriftDetector:
             recent_trades = rolling_trades[-20:]
             wins = sum(1 for t in recent_trades if t.get('pnl', 0) > 0)
             win_rate = wins / len(recent_trades)
-            if win_rate < PERFORMANCE_DECAY_WIN_RATE * 0.7:
+            if win_rate < perf_decay_win_rate * 0.7:
                 self.drift_count += 1
+                log_debug(f"Performance decay: win_rate={win_rate:.3f}")
                 log_debug(f"Performance decay: win_rate={win_rate:.3f}")
         
         return self.drift_count > 0
@@ -318,6 +333,12 @@ class DualMLStrategy:
         # Adaptive spread/depth threshold state
         self.spread_history: List[float] = []
         self.depth_history: List[float] = []
+
+        # ── Dynamic Parameter Adaptor (Phase 3 improvement) ──
+        # Dynamically adapts key parameters based on observed market conditions
+        # and model behavior, with hard safety bounds.
+        self._param_adaptor = ParameterAdaptor(self)
+
 
         # Phase 2/3 state (mirrors MockBroker in simulate.py)
         self.trail_extreme = 0.0
@@ -1211,7 +1232,7 @@ class DualMLStrategy:
                 ema_series = close_prices.ewm(span=ema_period, adjust=False).mean()
                 ema = ema_series.iloc[-1]
                 current_price = close_prices.iloc[-1]
-                slope_lookback = int(_cfg_flag("TREND_FILTER_EMA_SLOPE_LOOKBACK", 50, self.config))  # Increased from 20 to 50
+                slope_lookback = int(getattr(self, "_adapted_trend_slope_lookback", _cfg_flag("TREND_FILTER_EMA_SLOPE_LOOKBACK", 50, self.config)))  # Increased from 20 to 50
                 ema_prev = ema_series.iloc[-1 - slope_lookback] if len(ema_series) > slope_lookback else ema
                 ema_slope = ema - ema_prev
                 # Slope-aware trend: price must be on the "correct" side of the EMA
@@ -1224,15 +1245,16 @@ class DualMLStrategy:
                 else:
                     trend_direction = "neutral"
                 # Only allow trading if the slope magnitude is significant
-                if abs(ema_slope) < 0.5 * self._last_atr14:  # EMA slope magnitude must be significant
+                slope_mult = float(getattr(self, "_adapted_trend_slope_multiplier", 0.5))
+                if abs(ema_slope) < slope_mult * self._last_atr14:  # EMA slope magnitude must be significant
                     trend_direction = "neutral"
                 log_debug(
                     f"[TREND FILTER] EMA({ema_period})={ema:.2f}, price={current_price:.2f}, "
                     f"ema_slope={ema_slope:+.2f} ({slope_lookback}b), trend={trend_direction}"
                 )
 
-        # Use separate short threshold
-        short_thr = float(_cfg_flag("ABSOLUTE_THRESHOLD_SHORT", 0.0005, self.config))
+        # Use separate short threshold (prefer adapted value from ParameterAdaptor)
+        short_thr = float(getattr(self, "_adapted_short_threshold", _cfg_flag("ABSOLUTE_THRESHOLD_SHORT", 0.0005, self.config)))
 
         # Apply trend filter if enabled
         require_alignment = _cfg_flag("TREND_FILTER_REQUIRE_ALIGNMENT", True, self.config)
@@ -1270,6 +1292,19 @@ class DualMLStrategy:
         # Meta-params refresh (heuristic-based, no strategic model)
         # Update every iteration since it's cheap
         self._update_meta_params_heuristic(last_row)
+
+        # ── Dynamic Parameter Adaptation ──
+        # Run parameter adapters after meta-params update and drift detection,
+        # but before entry gating so adapted values apply to current decision.
+        self._param_adaptor.adapt(
+            iteration=self._iteration,
+            last_row=last_row,
+            pred=pred,
+            atr14=self._last_atr14,
+            ema_slope=ema_slope if 'ema_slope' in locals() else None,
+            rsi_last=None,  # will be fetched in phase3 if needed
+            ema_period=TREND_FILTER_EMA_PERIOD if 'TREND_FILTER_EMA_PERIOD' in locals() else 50,
+        )
 
         current_price = self.broker.get_last_price()
         if current_price <= 0:
@@ -1676,17 +1711,19 @@ class DualMLStrategy:
             log_debug(f"GATE depth: {side_depth:.0f} < {min_depth:.0f} ({depth_mode})")
             return "depth"
         
-        # Market-based dynamic vanish threshold
-        base_threshold = 50.0
-        alpha = 0.3
-        base_atr = 350.0  # example base ATR where threshold is 50% (higher = more tolerant)
+        # Market-based dynamic vanish threshold (adapted params from ParameterAdaptor)
+        base_threshold = getattr(self, "_adapted_vanish_base_threshold", 50.0)
+        alpha = getattr(self, "_adapted_vanish_alpha", 0.3)
+        base_atr = getattr(self, "_adapted_vanish_base_atr", 350.0)
+        clamp_min = getattr(self, "_adapted_vanish_clamp_min", 20.0)
+        clamp_max = getattr(self, "_adapted_vanish_clamp_max", 75.0)
         atr14 = self._last_atr14  # float, must be available
         if atr14 is None or atr14 <= 0:
             dynamic_threshold = base_threshold
         else:
             dynamic_threshold = base_threshold * (1 + alpha * (base_atr - atr14) / max(1, atr14))
         # Ensure dynamic_threshold is within reasonable bounds
-        dynamic_threshold = max(20.0, min(75.0, dynamic_threshold))
+        dynamic_threshold = max(clamp_min, min(clamp_max, dynamic_threshold))
         if snap["vanish_pct"] > float(dynamic_threshold):
             return "vanish"
         
@@ -2470,10 +2507,19 @@ class DualMLStrategy:
         # RSI regime checks (validate on the *latest* 15m candle).
         # Longs: RSI must be in neutral zone (not oversold / not overbought).
         # Shorts: RSI must be extended (overbought >= MAX or oversold <= MIN).
+        rsi_min_long = getattr(self, "_adapted_rsi_min_long", CONFIRM_15M_RSI_MIN_LONG)
+        rsi_max_long = getattr(self, "_adapted_rsi_max_long", CONFIRM_15M_RSI_MAX_LONG)
+        rsi_min_short = getattr(self, "_adapted_rsi_min_short", CONFIRM_15M_RSI_MIN_SHORT)
+        rsi_max_short = getattr(self, "_adapted_rsi_max_short", CONFIRM_15M_RSI_MAX_SHORT)
+
         if side == "long":
-            rsi_ok = (rsi_last >= CONFIRM_15M_RSI_MIN_LONG) and (rsi_last <= CONFIRM_15M_RSI_MAX_LONG)
+            rsi_ok = (rsi_last >= rsi_min_long) and (rsi_last <= rsi_max_long)
         else:  # short
-            rsi_ok = (rsi_last <= CONFIRM_15M_RSI_MAX_SHORT) and (rsi_last >= CONFIRM_15M_RSI_MIN_SHORT)
+            rsi_ok = (rsi_last <= rsi_max_short) and (rsi_last >= rsi_min_short)
+
+        # Track RSI for parameter adaptation
+        if not np.isnan(rsi_last):
+            self._param_adaptor.tracker.add_rsi(rsi_last)
 
         # Momentum must be aligned with the signal direction (not just abs magnitude).
         mom_ok = (
