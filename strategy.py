@@ -1317,6 +1317,34 @@ class DualMLStrategy:
         if exit_reason is not None and self.position != 0:
             self._exit_position(exit_reason, current_price, now)
 
+        # ── Weak Reversal Exit ──────────────────────────────────────────
+        # If model predicts opposite direction (even weakly, below threshold)
+        # while holding a position, close at breakeven rather than waiting for SL.
+        # This prevents riding a winning position into a loss when the model
+        # detects a reversal but the signal doesn't cross the entry threshold.
+        if (
+            self.position != 0
+            and _cfg_flag("WEAK_REVERSAL_EXIT_ENABLED", True, self.config)
+            and not np.isnan(pred)
+        ):
+            weak_reversal = (
+                (self.position < 0 and pred > 0)   # Short position, long prediction
+                or (self.position > 0 and pred < 0)  # Long position, short prediction
+            )
+            if weak_reversal:
+                pnl_pct = (
+                    (current_price - self.entry_price) / self.entry_price
+                    if self.position > 0
+                    else (self.entry_price - current_price) / self.entry_price
+                )
+                log_info(
+                    f"WEAK REVERSAL EXIT: pos={self.position:+.0f} pred={pred:+.6f} "
+                    f"thr={thr:.6f} pnl={pnl_pct:+.4%} price={current_price:.2f} "
+                    f"entry={self.entry_price:.2f}"
+                )
+                self._exit_position("weak_reversal", current_price, now)
+                return
+
         # Sync trailing SL/TP to exchange when position is still open
         if self.position != 0:
             self._sync_trailing_orders(current_price)

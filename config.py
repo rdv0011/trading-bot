@@ -235,6 +235,9 @@ PARTIAL_EXIT_ENABLED = _get_bool("PARTIAL_EXIT_ENABLED", True)
 PARTIAL_EXIT_FRACTION = 0.33          # fraction closed on first reversal signal
 REVERSAL_FULL_CLOSE_STREAK = 2        # reversal signals before full close
 
+# ── Weak Reversal Exit (prevents riding a winning position into loss) ───
+WEAK_REVERSAL_EXIT_ENABLED = _get_bool("WEAK_REVERSAL_EXIT_ENABLED", True)
+
 # ── R-Multiple Partial Exits (Profit Taking) ───────────────────────────
 R_PARTIAL_EXITS_ENABLED = _get_bool("R_PARTIAL_EXITS_ENABLED", True)   # enable R-multiple profit taking
 R_PARTIAL_LEVELS = 3                     # number of R-levels (1R, 2R, 3R)
