@@ -2302,15 +2302,20 @@ class DualMLStrategy:
             # TP: Use initial bracket TP as wide safety net
             new_tp = self.entry_price * (1 - tp_frac)
 
-        # Log significant loss detection before syncing
-        if self._last_synced_sl_price is not None:
-            loss_pct = abs(current_price - self._last_synced_sl_price) / self._last_synced_sl_price
-            if loss_pct > 0.03:  # 3% threshold for significant loss warning
+        # Log significant loss detection before syncing — only warn when the
+        # position is actually in drawdown (PnL negative beyond threshold),
+        # not merely because price is far from the stop-loss while in profit.
+        if self.entry_price > 0:
+            if self.position > 0:  # Long: profit when price rises above entry
+                pnl_pct = (current_price - self.entry_price) / self.entry_price
+            else:  # Short: profit when price falls below entry
+                pnl_pct = (self.entry_price - current_price) / self.entry_price
+            if pnl_pct < -0.03:  # 3% drawdown threshold for significant loss warning
                 logger.warning(
                     f"[SIGNIFICANT LOSS DETECTED] Symbol: {self.broker.symbol}, "
                     f"Entry: {self.entry_price}, Current: {current_price}, "
                     f"Last Synced SL: {self._last_synced_sl_price}, "
-                    f"Loss from SL: {loss_pct:.4%}, "
+                    f"PnL from entry: {pnl_pct:.4%}, "
                     f"Position: {self.position}, Time: {time.strftime('%Y-%m-%d %H:%M:%S')}"
                 )
 
