@@ -2033,12 +2033,19 @@ class DualMLStrategy:
                         sl_frac_tightened = sl_frac * 0.5
 
         # Calculate SL/TP prices based on position direction
+        # TP uses the dynamic volatility-adjusted fraction so that TP executes
+        # during moderate moves (calm markets pull TP closer to entry), instead
+        # of waiting for the wide static bracket target.
+        tp_frac_eff = self._compute_dynamic_tp_frac(
+            self.current_meta.get("take_profit_frac", TAKE_PROFIT_FRAC_DEFAULT),
+            self._last_atr14 or 0.0,
+        )
         if self.position > 0:  # Long
             sl_price = self.entry_price * (1 - sl_frac_tightened)
-            tp_price = self.entry_price * (1 + self.current_meta["take_profit_frac"])
+            tp_price = self.entry_price * (1 + tp_frac_eff)
         else:  # Short
             sl_price = self.entry_price * (1 + sl_frac_tightened)
-            tp_price = self.entry_price * (1 - self.current_meta["take_profit_frac"])
+            tp_price = self.entry_price * (1 - tp_frac_eff)
 
         # DEBUG: Log SL check details
         if self.position != 0:
@@ -2247,10 +2254,11 @@ class DualMLStrategy:
         # Minimum TP fraction derived from ATR (prevents TP from being too tight)
         atr_frac = tp_atr_mult * atr14 / self.entry_price
 
-        # Use the larger of base fraction and ATR-derived minimum
-        # In calm markets (low ATR), base_tp_frac will dominate.
-        # In volatile markets (high ATR), ATR floor widens TP.
-        tp_frac = max(base_tp_frac, atr_frac)
+        # Dynamic TP fraction: scale TP distance with ATR, but never exceed the
+        # configured base take_profit_frac. In calm markets (low ATR%) this pulls
+        # TP closer to entry so profit locks in early; in volatile markets it stays
+        # wide (up to base) to avoid premature hits from noise.
+        tp_frac = max(tp_min, min(base_tp_frac, atr_frac))
 
         # Clamp
         tp_frac = max(tp_min, min(tp_frac, tp_max))
@@ -2443,7 +2451,7 @@ class DualMLStrategy:
         needs_update = (
             self._last_synced_tp_price is None
             or abs(self.entry_price * (1 + tp_new_frac * self.position) - self._last_synced_tp_price) / self._last_synced_tp_price
-            >= tp_update_threshold
+            >= threshold
         )
 
         if needs_update:
@@ -2474,12 +2482,16 @@ class DualMLStrategy:
                         f"Dynamic TP: {new_tp:.6f}, Entry: {self.entry_price:.2f}, Time: {time.strftime('%Y-%m-%d %H:%M:%S')}"
                     )
         else:
+            if self.position > 0:
+                new_tp = self.entry_price * (1 + tp_new_frac)
+            else:
+                new_tp = self.entry_price * (1 - tp_new_frac)
             logger.debug(
                 f"[TP NO CHANGE NEEDED] Symbol: {self.broker.symbol}, "
-                f"Dynamic TP: {self.entry_price * (1 + tp_new_frac * self.position):.6f}, "
+                f"Dynamic TP: {new_tp:.6f}, "
                 f"Last Synced: {self._last_synced_tp_price:.6f}, "
-                f"Change: {abs(self.entry_price * (1 + tp_new_frac * self.position) - self._last_synced_tp_price) / self._last_synced_tp_price:.4%}, "
-                f"Threshold: {tp_update_threshold:.4%}"
+                f"Change: {abs(new_tp - self._last_synced_tp_price) / self._last_synced_tp_price:.4%}, "
+                f"Threshold: {threshold:.4%}"
             )
 
     def _check_partial_exits(self, current_price: float) -> bool:
