@@ -2229,6 +2229,34 @@ class DualMLStrategy:
 
         return None
 
+    def _compute_dynamic_tp_frac(self, base_tp_frac: float, atr14: float) -> float:
+        """Compute dynamic take-profit fraction based on volatility.
+
+        - Base fraction comes from meta params.
+        - TP distance adapts to ATR: tp_frac >= DYNAMIC_TP_ATR_MULT * ATR / entry_price
+          (minimum distance to avoid whipsaw in volatile markets).
+        - Clamp between DYNAMIC_TP_FRAC_MIN and DYNAMIC_TP_FRAC_MAX.
+        """
+        if self.entry_price <= 0 or atr14 <= 0:
+            return base_tp_frac
+
+        tp_atr_mult = float(_cfg_flag("DYNAMIC_TP_ATR_MULT", 1.0, self.config))
+        tp_min = float(_cfg_flag("DYNAMIC_TP_FRAC_MIN", 0.01, self.config))
+        tp_max = float(_cfg_flag("DYNAMIC_TP_FRAC_MAX", 0.10, self.config))
+
+        # Minimum TP fraction derived from ATR (prevents TP from being too tight)
+        atr_frac = tp_atr_mult * atr14 / self.entry_price
+
+        # Use the larger of base fraction and ATR-derived minimum
+        # In calm markets (low ATR), base_tp_frac will dominate.
+        # In volatile markets (high ATR), ATR floor widens TP.
+        tp_frac = max(base_tp_frac, atr_frac)
+
+        # Clamp
+        tp_frac = max(tp_min, min(tp_frac, tp_max))
+
+        return tp_frac
+
     def _sync_trailing_orders(self, current_price: float) -> None:
         """Sync trailing SL/TP levels to the exchange when moved meaningfully.
 
@@ -2408,17 +2436,28 @@ class DualMLStrategy:
                 f"Threshold: {threshold:.4%}"
             )
 
-        # Sync TP to exchange (initial bracket TP only - profit taking via partial exits)
-        # Only sync once on entry; TP is a wide safety net, not trailed
-        if self._last_synced_tp_price is None:
-            base_tp = self.entry_price * (1 + tp_frac) if self.position > 0 else self.entry_price * (1 - tp_frac)
-            new_tp = base_tp
+        # Sync TP to exchange (dynamic TP sizing based on current volatility)
+        # In calm markets TP moves closer to entry so profit locks in early;
+        # in volatile markets TP stays wider to avoid premature hits from noise.
+        tp_new_frac = self._compute_dynamic_tp_frac(tp_frac, atr14)
+        needs_update = (
+            self._last_synced_tp_price is None
+            or abs(self.entry_price * (1 + tp_new_frac * self.position) - self._last_synced_tp_price) / self._last_synced_tp_price
+            >= tp_update_threshold
+        )
+
+        if needs_update:
+            if self.position > 0:
+                new_tp = self.entry_price * (1 + tp_new_frac)
+            else:
+                new_tp = self.entry_price * (1 - tp_new_frac)
+            
             success = self.broker.update_tp_order(self.broker.symbol, new_tp, threshold)
             if success:
                 self._last_synced_tp_price = new_tp
                 logger.info(
                     f"[TP SET] Symbol: {self.broker.symbol}, "
-                    f"Initial TP: {new_tp:.6f}, "
+                    f"Dynamic TP: {new_tp:.6f}, "
                     f"Entry: {self.entry_price:.2f}, "
                     f"Distance: {abs(new_tp - self.entry_price) / self.entry_price:.2%}, "
                     f"Time: {time.strftime('%Y-%m-%d %H:%M:%S')}"
@@ -2427,14 +2466,21 @@ class DualMLStrategy:
                 if is_testnet_env():
                     logger.debug(
                         f"[TP SIMULATED] Symbol: {self.broker.symbol}, "
-                        f"Initial TP: {new_tp:.6f} (testnet simulation)"
+                        f"Dynamic TP: {new_tp:.6f} (testnet simulation)"
                     )
                 else:
                     logger.error(
                         f"[TP ORDER FAILED] Symbol: {self.broker.symbol}, "
-                        f"Target TP: {new_tp:.6f}, "
-                        f"Entry: {self.entry_price:.2f}, Time: {time.strftime('%Y-%m-%d %H:%M:%S')}"
+                        f"Dynamic TP: {new_tp:.6f}, Entry: {self.entry_price:.2f}, Time: {time.strftime('%Y-%m-%d %H:%M:%S')}"
                     )
+        else:
+            logger.debug(
+                f"[TP NO CHANGE NEEDED] Symbol: {self.broker.symbol}, "
+                f"Dynamic TP: {self.entry_price * (1 + tp_new_frac * self.position):.6f}, "
+                f"Last Synced: {self._last_synced_tp_price:.6f}, "
+                f"Change: {abs(self.entry_price * (1 + tp_new_frac * self.position) - self._last_synced_tp_price) / self._last_synced_tp_price:.4%}, "
+                f"Threshold: {tp_update_threshold:.4%}"
+            )
 
     def _check_partial_exits(self, current_price: float) -> bool:
         """

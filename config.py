@@ -238,6 +238,20 @@ REVERSAL_FULL_CLOSE_STREAK = 2        # reversal signals before full close
 # ── Weak Reversal Exit (prevents riding a winning position into loss) ───
 WEAK_REVERSAL_EXIT_ENABLED = _get_bool("WEAK_REVERSAL_EXIT_ENABLED", True)
 
+# ── Dynamic TP Adjustment ───────────────────────────────────────────────
+# Enable/disable dynamic take-profit sizing based on current volatility.
+# When enabled, TP distance adapts: tight in calm markets (lock profit early),
+# wide in volatile markets (avoid premature hits from noise).
+DYNAMIC_TP_ENABLED = _get_bool("DYNAMIC_TP_ENABLED", True)
+# Minimum TP distance as fraction of entry price (clamp lower bound)
+DYNAMIC_TP_FRAC_MIN = 0.01        # 1% minimum
+# Maximum TP distance as fraction of entry price (cap upper bound)
+DYNAMIC_TP_FRAC_MAX = 0.10        # 10% maximum (base take_profit_frac)
+# ATR multiple: minimum TP distance = ATR * mult (prevents over-fitting to noise)
+DYNAMIC_TP_ATR_MULT = 1.0
+# Threshold for re-syncing TP to exchange (relative change vs last synced)
+DYNAMIC_TP_UPDATE_THRESHOLD = 0.005   # 0.5%
+
 # ── R-Multiple Partial Exits (Profit Taking) ───────────────────────────
 R_PARTIAL_EXITS_ENABLED = _get_bool("R_PARTIAL_EXITS_ENABLED", True)   # enable R-multiple profit taking
 R_PARTIAL_LEVELS = 3                     # number of R-levels (1R, 2R, 3R)
