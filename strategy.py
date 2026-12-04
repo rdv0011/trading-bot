@@ -1740,18 +1740,19 @@ class DualMLStrategy:
             return "depth"
         
         # Market-based dynamic vanish threshold (adapted params from ParameterAdaptor)
-        base_threshold = getattr(self, "_adapted_vanish_base_threshold", 50.0)
-        alpha = getattr(self, "_adapted_vanish_alpha", 0.3)
-        base_atr = getattr(self, "_adapted_vanish_base_atr", 350.0)
-        clamp_min = getattr(self, "_adapted_vanish_clamp_min", 20.0)
-        clamp_max = getattr(self, "_adapted_vanish_clamp_max", 75.0)
+        vanish_base_threshold = float(_cfg_flag("LIQ_VANISH_BASE_THRESHOLD", 75.0, self.config))
+        vanish_clamp_max = float(_cfg_flag("LIQ_VANISH_CLAMP_MAX", 95.0, self.config))
         atr14 = self._last_atr14  # float, must be available
         if atr14 is None or atr14 <= 0:
-            dynamic_threshold = base_threshold
+            dynamic_threshold = vanish_base_threshold
         else:
-            dynamic_threshold = base_threshold * (1 + alpha * (base_atr - atr14) / max(1, atr14))
-        # Ensure dynamic_threshold is within reasonable bounds
-        dynamic_threshold = max(clamp_min, min(clamp_max, dynamic_threshold))
+            # ATR-adjusted: when ATR is high (volatile markets), vanish threshold widens
+            # so entries aren't blocked by temporary liquidity noise
+            dynamic_threshold = vanish_base_threshold
+            # Simple widening: if ATR > 1000, widen threshold up to clamp_max
+            if atr14 > 1000:
+                dynamic_threshold = min(vanish_clamp_max, vanish_base_threshold * (atr14 / 1000.0))
+        
         if snap["vanish_pct"] > float(dynamic_threshold):
             return "vanish"
         

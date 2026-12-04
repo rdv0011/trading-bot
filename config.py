@@ -283,8 +283,10 @@ DYNAMIC_SIZING_MAX_FRAC = 2.0             # maximum stake fraction multiplier (c
 # ── Liquidity Gate Refinements ──────────────────────────────────────────
 LIQ_ENTRY_SPREAD_BPS = 5.0               # entry spread threshold (separate from exit) - lowered from 15.0 to allow more entries
 LIQ_ENTRY_MIN_DEPTH_USD = 10000.0         # entry min depth (separate from exit) - lowered from 75000.0
-LIQ_ENTRY_MAX_VANISH_PCT = 75.0           # entry max vanish (separate from exit) - raised from 50.0 to allow more entries
+LIQ_ENTRY_MAX_VANISH_PCT = 90.0           # entry max vanish (separate from exit) - raised from 50.0 / 75.0 to allow more entries
 LIQ_ENTRY_MIN_INTENSITY_USD = 5000.0     # entry min trade intensity (separate from exit) - lowered from 30000.0
+LIQ_VANISH_BASE_THRESHOLD = 75.0         # base vanish percentage threshold
+LIQ_VANISH_CLAMP_MAX = 95.0              # clamp max for dynamic vanish threshold
 LIQ_IMBALANCE_ENABLED = _get_bool("LIQ_IMBALANCE_ENABLED", True)        # use bid/ask depth ratio
 LIQ_IMBALANCE_THRESHOLD = 2.0             # max bid/ask depth ratio before blocking
 LIQ_FUNDING_ENABLED = _get_bool("LIQ_FUNDING_ENABLED", True)            # consider funding rate
