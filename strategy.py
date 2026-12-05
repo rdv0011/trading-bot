@@ -244,16 +244,18 @@ def prediction_to_signal(
     if np.isnan(pred):
         return "hold"
 
+    # Check threshold first to determine signal strength
+    if pred > threshold:
+        return "long"
+    if pred < -short_threshold:
+        return "short"
+
     # Apply trend filter if enabled and trend is not neutral
     if trend_direction == "up" and pred <= 0:
         return "hold"  # Block shorts in uptrend
     if trend_direction == "down" and pred >= 0:
         return "hold"  # Block longs in downtrend
 
-    if pred > threshold:
-        return "long"
-    if pred < -short_threshold:
-        return "short"
     return "hold"
 
 
