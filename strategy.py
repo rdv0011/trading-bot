@@ -3090,10 +3090,7 @@ class DualMLStrategy:
         self.entry_time = None
         self.current_trade = None
 
-        # Refresh last_entry_time on exit so the TRADE_COOLDOWN_MINUTES
-        # applies after closing a position, preventing immediate re-entry.
-        self.last_entry_time = timestamp
-
+        # Keep last_entry_time from entry for cooldown (not reset on exit)
         # Phase 3: reset streaks/trail/scale
         self.trail_extreme = 0.0
         self.scale_count = 0
