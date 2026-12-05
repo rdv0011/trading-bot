@@ -198,6 +198,9 @@ class ParameterAdaptor:
         # Rolling trackers
         self.tracker = RollingTracker(maxlen=200)
 
+        # Short‑threshold adaptation state
+        self._short_adapt_streak: int = 0
+
         # Config objects (mutable, updated by adapters)
         self.short_thr_cfg = ShortThresholdConfig(
             current=float(_cfg_flag("ABSOLUTE_THRESHOLD_SHORT", 0.0005, self.cfg))
@@ -299,10 +302,36 @@ class ParameterAdaptor:
         mean_abs = float(np.mean(np.abs(preds)))
         std_abs = float(np.std(np.abs(preds)))
 
+        # Only adapt the short threshold when the model gives a strong overall signal.
+        # If the mean absolute prediction is below the long‑side threshold we do not
+        # relax the short side – this prevents short entries on weak / sideways signals.
+        try:
+            thr = float(self.strategy._current_threshold())
+        except (AttributeError, Exception):
+            thr = float(self.strategy.threshold) if hasattr(self.strategy, "threshold") else 0.0
+        if thr <= 0.0:
+            return
+
+        if mean_abs < thr:
+            self._short_adapt_streak = 0
+            return
+
+        # Track consecutive cycles where mean_abs exceeds max_pred_mean.
+        if mean_abs > cfg.max_pred_mean:
+            self._short_adapt_streak += 1
+        else:
+            self._short_adapt_streak = 0
+
+        # Require 3 consecutive cycles before adjusting the short threshold
+        # – this smooths out noisy flicker around the boundary.
+        if self._short_adapt_streak < 3:
+            return
+
         target = None
         if mean_abs > cfg.max_pred_mean and std_abs > 0:
             # Predictions are strong → lower threshold to capture more signals
-            target = mean_abs * 0.5  # threshold at half the mean magnitude
+            # Use a more conservative reduction factor (30 % instead of 50 %).
+            target = mean_abs * 0.3  # threshold at 30 % of mean magnitude
         elif mean_abs < cfg.min_pred_mean:
             # Predictions are weak → raise threshold to avoid noise
             target = mean_abs * 2.0  # threshold at 2× mean magnitude
@@ -314,6 +343,11 @@ class ParameterAdaptor:
         current = cfg.current
         step = (target - current) * 0.10
         new_val = _clamp(current + step, cfg.min_val, cfg.max_val)
+
+        # Safety floor: short threshold must stay at least 10 % of the long‑side adaptive threshold.
+        min_allowed = thr * 0.10
+        if new_val < min_allowed:
+            new_val = min_allowed
 
         if abs(new_val - current) > 1e-7:
             log.info(
