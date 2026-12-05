@@ -14,6 +14,10 @@ from binancebasebroker import (
     SIGNAL_SHORT,
 )
 from tactical.tacticalml import TacticalSignal
+try:
+    from decision_model import RefinedDecision
+except ImportError:  # pragma: no cover - allows module to load standalone
+    RefinedDecision = None  # type: ignore
 
 TRADEABLE_QUANTITY_PRECISION = 3
 MAX_SCALE_COUNT = 3
@@ -70,7 +74,33 @@ class PositionManager:
         tactical: TacticalSignal,
         strategic: StrategicDecision,
         current_price: float,
+        refined: Optional[RefinedDecision] = None,
     ):
+        # Apply refined decision overrides if provided
+        if refined is not None and isinstance(refined, RefinedDecision):
+            # Confidence gate: refuse trading if model confidence is too low
+            if refined.confidence < 0.55:
+                self.log("🚫 DecisionModel veto — insufficient confidence")
+                if self._state is not None:
+                    self._full_close("STRATEGIC_VETO")
+                return
+
+            # If refined says don't enter, only block new entries
+            if not refined.enter and self._state is None:
+                self.log("⏸ DecisionModel — no entry (confidence/threshold)")
+                return
+
+            # Override strategic parameters with refined values
+            strategic.stake_long_frac = refined.stake_long_frac
+            strategic.stake_short_frac = refined.stake_short_frac
+            strategic.stop_loss_frac = refined.sl_frac
+            strategic.take_profit_frac = refined.tp_frac
+            strategic.max_hold_hours = refined.max_hold_hours
+            strategic.recommended_leverage = refined.recommended_leverage
+            strategic.max_exposure_frac = refined.max_exposure_frac
+            strategic.allow_trading = refined.allow_trading
+
+        # Now continue with the normal flow using (potentially updated) strategic.
         if not strategic.allow_trading:
             self.log("🚫 StrategicML veto — trading blocked")
             if self._state is not None:
@@ -93,7 +123,16 @@ class PositionManager:
                 if not ok:
                     self.log("⚠️ Leverage setup failed — skipping entry")
                     return
-                self._open_position(signal, current_price, strategic)
+                # Use the (possibly refined) dynamic TP/SL fractions.
+                tp_frac = refined.tp_frac if refined is not None else strategic.take_profit_frac
+                sl_frac = refined.sl_frac if refined is not None else strategic.stop_loss_frac
+                self._open_position(
+                    signal,
+                    current_price,
+                    strategic,
+                    tp_frac=tp_frac,
+                    sl_frac=sl_frac,
+                )
             return
 
         self._state.signal_history.append(signal)
@@ -120,11 +159,22 @@ class PositionManager:
                 consecutive >= CONSECUTIVE_SIGNALS_REQUIRED
                 and self._state.scale_count < MAX_SCALE_COUNT
             ):
-                self._scale_up(signal, current_price, strategic)
+                scale_frac = refined.scale_up_frac if refined is not None else 0.0
+                self._scale_up(
+                    signal,
+                    current_price,
+                    strategic,
+                    scale_frac=scale_frac,
+                )
             return
 
         if opposite_direction:
-            self._partial_close(current_price)
+            # If the refined model suggested a weak-reversal exit, honour it.
+            if refined is not None and refined.exit_trigger == "weak_reversal":
+                self._partial_close(current_price)
+                self.log("🟡 Weak-reversal exit honoured (DecisionModel)")
+            else:
+                self._partial_close(current_price)
 
     def emergency_close(self):
         if self._state is not None:
@@ -203,7 +253,7 @@ class PositionManager:
             self.log(f"⚠️ Could not check liquidation buffer: {exc}")
 
     def _open_position(
-        self, signal: str, price: float, strategic: StrategicDecision
+        self, signal: str, price: float, strategic: StrategicDecision, tp_frac: float = 0.0, sl_frac: float = 0.0
     ):
         cash = self._broker.get_cash(self._quote_symbol)
         stake_frac = (
@@ -220,12 +270,16 @@ class PositionManager:
             self.log("⚠️ Quantity below minimum, skipping entry")
             return
 
+        # Use passed TP/SL fractions if provided, else fall back to strategic defaults
+        effective_tp_frac = tp_frac if tp_frac > 0 else strategic.take_profit_frac
+        effective_sl_frac = sl_frac if sl_frac > 0 else strategic.stop_loss_frac
+
         res = self._broker.open_position_with_bracket(
             self._symbol,
             signal,
             qty,
-            tp_frac=strategic.take_profit_frac,
-            sl_frac=strategic.stop_loss_frac,
+            tp_frac=effective_tp_frac,
+            sl_frac=effective_sl_frac,
         )
 
         if not res.success:
@@ -247,15 +301,17 @@ class PositionManager:
         if sl_price:
             self._check_liquidation_buffer(sl_price, entry_price, context=f"entry@{entry_price}")
 
-    def _scale_up(self, signal: str, price: float, strategic: StrategicDecision):
+    def _scale_up(self, signal: str, price: float, strategic: StrategicDecision, scale_frac: float = 0.0):
         cash = self._broker.get_cash(self._quote_symbol)
         stake_frac = (
             strategic.stake_long_frac
             if signal == SIGNAL_LONG
             else strategic.stake_short_frac
         )
+        # Use passed scale_frac if provided, else fall back to SCALE_INCREMENT_FRAC
+        inc_frac = scale_frac if scale_frac > 0 else SCALE_INCREMENT_FRAC
         add_qty = round(
-            (cash * stake_frac * SCALE_INCREMENT_FRAC) / price,
+            (cash * stake_frac * inc_frac) / price,
             TRADEABLE_QUANTITY_PRECISION,
         )
 

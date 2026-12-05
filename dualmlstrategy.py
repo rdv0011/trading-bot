@@ -2,12 +2,15 @@ from basestrategy import BaseStrategy
 import time as _time
 import traceback
 from dataclasses import replace
+from typing import Optional
+import numpy as np
 from binancebasebroker import SIGNAL_HOLD, SIGNAL_LONG, SIGNAL_SHORT, MARKET_TYPE_SPOT
 from mlio import MODEL_DIR
 from mltrainingcore import make_features, make_labels, get_features
 from timeframe_config import TIMEFRAMES
 from tactical.tacticalml import TacticalML
 from strategic.strategicml import StrategicML
+from decision_model import DecisionModel, RefinedDecision
 from positionmanager import PositionManager
 from riskguard import RiskGuard
 
@@ -83,6 +86,25 @@ class DualMLStrategy(BaseStrategy):
             max_leverage=self.parameters.get("max_leverage", 10.0),
         )
 
+        # --- DecisionModel: model-centric parameter replacement ---
+        self.decision_model: Optional[DecisionModel] = None
+        if self.strategic_ml.metadata:
+            self.decision_model = DecisionModel.from_strategic_model(
+                self.strategic_ml, self.tf_cfg_tactical
+            )
+            if self.decision_model is not None:
+                self.log_message(
+                    "✅ DecisionModel initialized (model-centric parameters enabled)"
+                )
+            else:
+                self.log_message(
+                    "⚠️ DecisionModel creation failed — falling back to static params"
+                )
+        else:
+            self.log_message(
+                "⚠️ No strategic metadata available — DecisionModel disabled"
+            )
+
         self.log_message("✅ DualMLStrategy initialized")
 
     def on_trading_iteration(self):
@@ -143,6 +165,27 @@ class DualMLStrategy(BaseStrategy):
             recommended_leverage=self.risk_guard.clamp_leverage(strategic_decision.recommended_leverage),
         )
 
+        # --- DecisionModel refinement ---
+        refined: Optional[RefinedDecision] = None
+        if self.decision_model is not None:
+            # Get a simple ATR proxy using price range (since we may not have OHLC)
+            # In a full implementation, this would use true ATR calculation
+            atr14 = float(np.std(df_tactical["close"])) if len(df_tactical) > 14 else 0.0
+            entry_price = float(df_tactical["close"].iloc[-1])
+
+            refined = self.decision_model.refine(
+                tactical_signal=tactical_signal,
+                strategic_decision=strategic_decision,
+                atr14=atr14,
+                entry_price=entry_price,
+                pred_history=self.decision_model._pred_history,
+            )
+            self.log_message(
+                f"🧠 DecisionModel refine: enter={refined.enter} side={refined.side} "
+                f"TP={refined.tp_frac:.2%} SL={refined.sl_frac:.2%} "
+                f"regime={refined.regime} conf={refined.confidence:.2f}"
+            )
+
         if self.market_type.lower() == MARKET_TYPE_SPOT and tactical_signal.signal == SIGNAL_SHORT:
             tactical_signal = type(tactical_signal)(
                 signal=SIGNAL_HOLD,
@@ -165,7 +208,7 @@ class DualMLStrategy(BaseStrategy):
         )
 
         current_price = self.get_last_price(self.asset)
-        self.position_manager.on_signal(tactical_signal, strategic_decision, current_price)
+        self.position_manager.on_signal(tactical_signal, strategic_decision, current_price, refined)
         elapsed = _time.time() - self._iteration_start
         self.log_message(f"✅ Iteration #{self._iteration_count} complete ({elapsed:.1f}s)")
 
