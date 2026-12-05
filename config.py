@@ -247,8 +247,10 @@ DYNAMIC_TP_ENABLED = _get_bool("DYNAMIC_TP_ENABLED", True)
 DYNAMIC_TP_FRAC_MIN = 0.01        # 1% minimum
 # Maximum TP distance as fraction of entry price (cap upper bound)
 DYNAMIC_TP_FRAC_MAX = 0.10        # 10% maximum (base take_profit_frac)
+# Hard cap on effective TP fraction (prevents wide TP in volatile markets)
+DYNAMIC_TP_FRAC_CAP = 0.05        # 5% hard cap — TP never wider than 5% from entry
 # ATR multiple: minimum TP distance = ATR * mult (prevents over-fitting to noise)
-DYNAMIC_TP_ATR_MULT = 1.0
+DYNAMIC_TP_ATR_MULT = 0.5         # reduced from 1.0 — tighter TP in current volatility
 # Threshold for re-syncing TP to exchange (relative change vs last synced)
 DYNAMIC_TP_UPDATE_THRESHOLD = 0.005   # 0.5%
 
@@ -271,7 +273,7 @@ TRAILING_ATR_MULT = 3.0                    # trail distance = mult * ATR14 (wide
 
 # ── Time-Weighted SL Tightening ────────────────────────────────────────
 TIME_WEIGHTED_SL_ENABLED = _get_bool("TIME_WEIGHTED_SL_ENABLED", True)
-TIME_WEIGHTED_SL_TRIGGER = 0.75          # start tightening at 75% of max_hold (was 50%)
+TIME_WEIGHTED_SL_TRIGGER = 0.5           # start tightening at 50% of max_hold (was 75%) — limits prolonged losses
 TIME_WEIGHTED_SL_PROGRESSIVE = _get_bool("TIME_WEIGHTED_SL_PROGRESSIVE", True)  # progressive tightening
 
 # ── Dynamic Position Sizing (Volatility-Based) ─────────────────────────

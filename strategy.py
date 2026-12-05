@@ -2248,18 +2248,17 @@ class DualMLStrategy:
         if self.entry_price <= 0 or atr14 <= 0:
             return base_tp_frac
 
-        tp_atr_mult = float(_cfg_flag("DYNAMIC_TP_ATR_MULT", 1.0, self.config))
+        tp_atr_mult = float(_cfg_flag("DYNAMIC_TP_ATR_MULT", 0.5, self.config))
         tp_min = float(_cfg_flag("DYNAMIC_TP_FRAC_MIN", 0.01, self.config))
         tp_max = float(_cfg_flag("DYNAMIC_TP_FRAC_MAX", 0.10, self.config))
+        tp_cap = float(_cfg_flag("DYNAMIC_TP_FRAC_CAP", 0.05, self.config))
 
         # Minimum TP fraction derived from ATR (prevents TP from being too tight)
         atr_frac = tp_atr_mult * atr14 / self.entry_price
 
         # Dynamic TP fraction: scale TP distance with ATR, but never exceed the
-        # configured base take_profit_frac. In calm markets (low ATR%) this pulls
-        # TP closer to entry so profit locks in early; in volatile markets it stays
-        # wide (up to base) to avoid premature hits from noise.
-        tp_frac = max(tp_min, min(base_tp_frac, atr_frac))
+        # configured base take_profit_frac or the hard cap on effective TP fraction.
+        tp_frac = max(tp_min, min(base_tp_frac, atr_frac, tp_cap))
 
         # Clamp
         tp_frac = max(tp_min, min(tp_frac, tp_max))
@@ -3091,8 +3090,11 @@ class DualMLStrategy:
         self.entry_time = None
         self.current_trade = None
 
-        # Phase 3: reset streaks/trail/scale but KEEP last_entry_time
-        # (cooldown basis persists after an exit)
+        # Refresh last_entry_time on exit so the TRADE_COOLDOWN_MINUTES
+        # applies after closing a position, preventing immediate re-entry.
+        self.last_entry_time = timestamp
+
+        # Phase 3: reset streaks/trail/scale
         self.trail_extreme = 0.0
         self.scale_count = 0
         self.same_dir_streak = 0
