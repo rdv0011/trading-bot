@@ -339,8 +339,8 @@ CONFIRM_15M_RSI_MIN_LONG = 40.0        # RSI must be above this (not oversold) f
 CONFIRM_15M_RSI_MAX_LONG = 70.0        # RSI must be below this (not overbought) for long
 CONFIRM_15M_RSI_MIN_SHORT = 25.0       # RSI must be above this (not oversold) for short
 CONFIRM_15M_RSI_MAX_SHORT = 65.0       # RSI must be below this (not overbought) for short (relaxed from 50)
-CONFIRM_15M_VOLUME_MIN_ZSCORE = 0.2    # require volume spike above this z-score
-CONFIRM_15M_MOMENTUM_MIN = 0.0001      # min abs momentum (|pct_change|) required
+CONFIRM_15M_VOLUME_MIN_ZSCORE = -1.0    # require volume spike above this z-score (relaxed to allow entries)
+CONFIRM_15M_MOMENTUM_MIN = 0.0000       # min abs momentum (|pct_change|) required (relaxed to allow entries)
 
 # ── Circuit Breaker (Risk Management) ────────────────────────────────────
 CIRCUIT_BREAKER_ENABLED = _get_bool("CIRCUIT_BREAKER_ENABLED", True)      # enable circuit breaker
