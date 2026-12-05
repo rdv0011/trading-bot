@@ -13,6 +13,7 @@ from collections import deque
 import time
 import signal
 import logging
+from types import SimpleNamespace
 
 logger = logging.getLogger(__name__)
 
@@ -68,6 +69,7 @@ from data import (make_features_df, make_labels_df,
                   compute_rsi, compute_momentum, compute_volume_zscore,
                   classify_vol_state, classify_abs_vol_state)
 from param_adaptor import ParameterAdaptor
+from decision_model import DecisionModel, RefinedDecision
 
 
 # ── Market Structure Drift Detection ────────────────────────────────────────
@@ -339,6 +341,13 @@ class DualMLStrategy:
         # and model behavior, with hard safety bounds.
         self._param_adaptor = ParameterAdaptor(self)
 
+
+        # ── DecisionModel: model-centric parameter replacement ──
+        model_meta = getattr(tactical_model, "metadata", None) if tactical_model is not None else {}
+        self.decision_model = DecisionModel(
+            model_metadata=model_meta or {},
+            tf_cfg=tactical_tf_cfg,
+        )
 
         # Phase 2/3 state (mirrors MockBroker in simulate.py)
         self.trail_extreme = 0.0
@@ -1380,6 +1389,55 @@ class DualMLStrategy:
             vol_mode = "static"
         
         vol_state = classify_vol_state(vol_ratio, extreme_vol_threshold)
+
+        # ── DecisionModel: model-centric parameter refinement ──
+        # Apply model-derived overrides for stake/TP/SL/max_hold/leverage
+        # while keeping existing volatility/liq/chop entry gating unchanged.
+        if self.decision_model is not None:
+            self.decision_model.record_prediction(pred)
+            # Build strategic decision stub from current meta + current volatility
+            regime = self.current_meta.get("regime", "chop")
+            from types import SimpleNamespace
+            stub = SimpleNamespace(
+                market_regime=regime,
+                volatility_state=vol_state,
+                confidence=0.0,
+                stake_long_frac=self.current_meta.get("stake_long_frac", 0.1),
+                stake_short_frac=self.current_meta.get("stake_short_frac", 0.05),
+                recommended_leverage=self.current_meta.get("recommended_leverage", 1.0),
+                max_exposure_frac=self.current_meta.get("max_exposure_frac", 0.5),
+                max_hold_hours=self.current_meta.get("max_hold_hours", 4.0),
+                allow_trading=True,
+                margin_type="ISOLATED",
+            )
+            try:
+                refined = self.decision_model.refine(
+                    tactical_signal=signal,
+                    strategic_decision=stub,
+                    atr14=self._last_atr14,
+                    entry_price=current_price,
+                    pred_history=self.pred_history,
+                )
+                if refined is not None:
+                    # Apply only when refined has valid tp/sl overrides
+                    if refined.tp_frac > 0 and refined.sl_frac > 0:
+                        self.current_meta["take_profit_frac"] = refined.tp_frac
+                        self.current_meta["stop_loss_frac"] = refined.sl_frac
+                    if refined.stake_long_frac >= 0:
+                        self.current_meta["stake_long_frac"] = refined.stake_long_frac
+                    if refined.stake_short_frac >= 0:
+                        self.current_meta["stake_short_frac"] = refined.stake_short_frac
+                    if refined.max_hold_hours > 0:
+                        self.current_meta["max_hold_hours"] = refined.max_hold_hours
+                    if refined.recommended_leverage > 0:
+                        self.current_meta["recommended_leverage"] = refined.recommended_leverage
+                        log_info(
+                            f"DECISION_MODEL refine: tp={refined.tp_frac:.2%} sl={refined.sl_frac:.2%} "
+                            f"stake={refined.stake_long_frac:.2%} regime={refined.regime} "
+                            f"conf={refined.confidence:.2f}"
+                        )
+            except Exception as e:
+                log_warning(f"DecisionModel refine failed: {e}")
         
         # Absolute volume ratio (Oct 5 post-mortem: relative vol_ratio masks volume vacuums)
         abs_vol_ratio = last_row.get("abs_vol_ratio", 1.0)
