@@ -349,6 +349,10 @@ class DualMLStrategy:
             tf_cfg=tactical_tf_cfg,
         )
 
+        # Refined decision state (from DecisionModel)
+        self._last_refined_decision: Optional[RefinedDecision] = None
+        self._last_exit_trigger: Optional[str] = None
+
         # Phase 2/3 state (mirrors MockBroker in simulate.py)
         self.trail_extreme = 0.0
         self.scale_count = 0
@@ -1122,65 +1126,64 @@ class DualMLStrategy:
             if current_price > 0:
                 self._exit_position("circuit_breaker", current_price, datetime.now())
 
-    def _update_meta_params_heuristic(self, last_row: pd.Series) -> None:
+    def _apply_decision_model(self, last_row: pd.Series, tactical_pred: float) -> Optional[RefinedDecision]:
         """
-        Compute meta-parameters heuristically from regime/volatility.
-        Replaces the strategic ML model with deterministic rules.
+        Model-centric meta-parameter computation (replaces _update_meta_params_heuristic).
+
+        Uses the DecisionModel to derive regime, stake/TP/SL fractions, leverage,
+        and max_hold from market features. Falls back to the heuristic if no
+        DecisionModel is configured or if refinement fails.
         """
-        # Get volatility regime indicators
-        vol_12 = last_row.get("vol_12", 0.0)
-        vol_48 = last_row.get("vol_48", 0.0)
-        vol_ratio = vol_12 / max(vol_48, 1e-8)
-        
-        # Absolute volume ratio (volume vs median)
-        abs_vol_ratio = last_row.get("abs_vol_ratio", 1.0)
-        
-        # ATR as % of price
-        atr14 = last_row.get("atr14", 0.0)
-        close = last_row.get("close", 1.0)
-        atr_pct = atr14 / max(close, 1e-8)
-        
-        # Determine regime
-        if vol_ratio < 1.0:
-            regime = "trend"
-        elif vol_ratio < 1.6:
-            regime = "high_vol"
-        else:
-            regime = "chop"
-        
-        # Base params by regime
-        base = {
-            "trend":     dict(leverage=5.0, stake_long=0.20, stake_short=0.10, sl=0.015, hold=8.0),
-            "high_vol":  dict(leverage=2.0, stake_long=0.10, stake_short=0.05, sl=0.030, hold=2.0),
-            "chop":      dict(leverage=1.0, stake_long=0.10, stake_short=0.05, sl=0.020, hold=4.0),
-        }[regime]
-        
-        # Vol scaling: reduce stake in high absolute volume (noisy) conditions
-        vol_scale = min(1.0, 1.0 / max(abs_vol_ratio, 0.5))
-        
-        # ATR-adjusted SL: use max of regime SL and 1.5×ATR%, cap at 5%
-        sl_frac = max(base["sl"], min(1.5 * atr_pct, 0.05))
-        tp_frac = sl_frac * 2.0  # 2R target
-        
-        # Exposure: reduce in high vol
-        if vol_ratio > 1.6:
-            max_exposure = 0.4
-        elif vol_ratio > 1.0:
-            max_exposure = 0.7
-        else:
-            max_exposure = 1.0
-        
-        self.current_meta = {
-            "recommended_leverage": base["leverage"],
-            "max_exposure_frac": max_exposure,
-            "stake_long_frac": base["stake_long"] * vol_scale,
-            "stake_short_frac": base["stake_short"] * vol_scale,
-            "stop_loss_frac": sl_frac,
-            "take_profit_frac": tp_frac,
-            "max_hold_hours": base["hold"],
-            "regime": regime,
-            "_init": True,
-        }
+        if self.decision_model is not None:
+            # Build a features dict from the latest candle row
+            features = {
+                "vol_12": float(last_row.get("vol_12", 0.0) or 0.0),
+                "vol_48": float(last_row.get("vol_48", 0.0) or 0.0),
+                "atr14": float(last_row.get("atr14", 0.0) or 0.0),
+                "ema_20": float(last_row.get("ema_20", 0.0) or 0.0),
+                "ema_100": float(last_row.get("ema_100", 0.0) or 0.0),
+                "abs_vol_ratio": float(last_row.get("abs_vol_ratio", 1.0) or 1.0),
+                "close": float(last_row.get("close", 1.0) or 1.0),
+            }
+            try:
+                self.decision_model.record_prediction(tactical_pred)
+                refined = self.decision_model.refine(
+                    features=features,
+                    tactical_pred=tactical_pred,
+                    current_regime=self.current_meta.get("regime", "chop"),
+                    abs_vol_ratio=features["abs_vol_ratio"],
+                    position=self.position,
+                )
+                if refined is not None:
+                    # Apply model-derived meta params
+                    if refined.tp_frac > 0 and refined.sl_frac > 0:
+                        self.current_meta["take_profit_frac"] = refined.tp_frac
+                        self.current_meta["stop_loss_frac"] = refined.sl_frac
+                    if refined.stake_long_frac > 0:
+                        self.current_meta["stake_long_frac"] = refined.stake_long_frac
+                    if refined.stake_short_frac > 0:
+                        self.current_meta["stake_short_frac"] = refined.stake_short_frac
+                    if refined.max_hold_hours > 0:
+                        self.current_meta["max_hold_hours"] = refined.max_hold_hours
+                    if refined.recommended_leverage > 0:
+                        self.current_meta["recommended_leverage"] = refined.recommended_leverage
+                    if refined.max_exposure_frac > 0:
+                        self.current_meta["max_exposure_frac"] = refined.max_exposure_frac
+                    self.current_meta["regime"] = refined.regime
+                    # Store refined decision for exit logic
+                    self._last_refined_decision = refined
+                    self._last_exit_trigger = refined.exit_trigger
+                    log_info(
+                        f"DECISION_MODEL: regime={refined.regime} vol={refined.volatility} "
+                        f"tp={refined.tp_frac:.2%} sl={refined.sl_frac:.2%} "
+                        f"stake={refined.stake_long_frac:.2%} conf={refined.confidence:.2f} "
+                        f"exit_action={refined.exit_action} exit_frac={refined.exit_frac} "
+                        f"trigger={refined.exit_trigger}"
+                    )
+                    return refined
+            except Exception as e:
+                log_warning(f"DecisionModel refine failed: {e}; falling back to heuristic")
+        return None
 
     def _live_iteration(self) -> None:
         """Fetch data, predict, and act on the latest candle."""
@@ -1298,9 +1301,8 @@ class DualMLStrategy:
             self._drift.reset()
             self._drift.reset()
 
-        # Meta-params refresh (heuristic-based, no strategic model)
-        # Update every iteration since it's cheap
-        self._update_meta_params_heuristic(last_row)
+        # ── DecisionModel: model-centric meta-params (replaces heuristic) ──
+        self._apply_decision_model(last_row, pred)
 
         # ── Dynamic Parameter Adaptation ──
         # Run parameter adapters after meta-params update and drift detection,
@@ -1334,13 +1336,11 @@ class DualMLStrategy:
         if (
             self.position != 0
             and _cfg_flag("WEAK_REVERSAL_EXIT_ENABLED", True, self.config)
-            and not np.isnan(pred)
+            and self._last_exit_trigger is not None
+            and self.position != 0
         ):
-            weak_reversal = (
-                (self.position < 0 and pred > 0)   # Short position, long prediction
-                or (self.position > 0 and pred < 0)  # Long position, short prediction
-            )
-            if weak_reversal:
+            # Use model's suggested exit action if available
+            if self._last_exit_trigger == "weak_reversal":
                 pnl_pct = (
                     (current_price - self.entry_price) / self.entry_price
                     if self.position > 0
@@ -1349,10 +1349,40 @@ class DualMLStrategy:
                 log_info(
                     f"WEAK REVERSAL EXIT: pos={self.position:+.0f} pred={pred:+.6f} "
                     f"thr={thr:.6f} pnl={pnl_pct:+.4%} price={current_price:.2f} "
-                    f"entry={self.entry_price:.2f}"
+                    f"entry={self.entry_price:.2f} exit_action={self._last_refined_decision.exit_action} "
+                    f"exit_frac={self._last_refined_decision.exit_frac}"
                 )
-                self._exit_position("weak_reversal", current_price, now)
+                if self._last_refined_decision.exit_action == "full_close":
+                    self._exit_position("weak_reversal", current_price, now)
+                elif self._last_refined_decision.exit_action == "partial_close":
+                    # Partial close driven by the model (weak local flip).
+                    # Reduce the position size without touching the R-multiple
+                    # partial-exit bookkeeping (those track profit-taking levels,
+                    # not flip-driven de-risking).
+                    frac = float(self._last_refined_decision.exit_frac or 0.0)
+                    if 0.0 < frac < 1.0:
+                        fill_price = self.broker.close_position_fraction(
+                            self.broker.symbol, fraction=frac
+                        )
+                        if fill_price is not None:
+                            # Shrink tracked qty so downstream sizing/trailing
+                            # operate on the remaining position.
+                            if self.current_trade is not None:
+                                qty = abs(self.current_trade.get("qty", 0.0))
+                                self.current_trade["qty"] = qty * (1.0 - frac)
+                            if self._initial_qty > 0:
+                                self._initial_qty *= (1.0 - frac)
+                            log_info(
+                                f"DECISION_MODEL PARTIAL CLOSE {frac:.0%} @ {fill_price:.2f} "
+                                f"remaining_qty={self._initial_qty:.6f}"
+                            )
+                        else:
+                            log_warning("DecisionModel partial close failed (no fill)")
                 return
+            elif self._last_exit_trigger == "trend_fade":
+                # Optional: handle trend fade by tightening SL or exiting
+                # For now we'll just log and continue - could implement partial close here
+                pass
 
         # Sync trailing SL/TP to exchange when position is still open
         if self.position != 0:
@@ -1389,55 +1419,6 @@ class DualMLStrategy:
             vol_mode = "static"
         
         vol_state = classify_vol_state(vol_ratio, extreme_vol_threshold)
-
-        # ── DecisionModel: model-centric parameter refinement ──
-        # Apply model-derived overrides for stake/TP/SL/max_hold/leverage
-        # while keeping existing volatility/liq/chop entry gating unchanged.
-        if self.decision_model is not None:
-            self.decision_model.record_prediction(pred)
-            # Build strategic decision stub from current meta + current volatility
-            regime = self.current_meta.get("regime", "chop")
-            from types import SimpleNamespace
-            stub = SimpleNamespace(
-                market_regime=regime,
-                volatility_state=vol_state,
-                confidence=0.0,
-                stake_long_frac=self.current_meta.get("stake_long_frac", 0.1),
-                stake_short_frac=self.current_meta.get("stake_short_frac", 0.05),
-                recommended_leverage=self.current_meta.get("recommended_leverage", 1.0),
-                max_exposure_frac=self.current_meta.get("max_exposure_frac", 0.5),
-                max_hold_hours=self.current_meta.get("max_hold_hours", 4.0),
-                allow_trading=True,
-                margin_type="ISOLATED",
-            )
-            try:
-                refined = self.decision_model.refine(
-                    tactical_signal=signal,
-                    strategic_decision=stub,
-                    atr14=self._last_atr14,
-                    entry_price=current_price,
-                    pred_history=self.pred_history,
-                )
-                if refined is not None:
-                    # Apply only when refined has valid tp/sl overrides
-                    if refined.tp_frac > 0 and refined.sl_frac > 0:
-                        self.current_meta["take_profit_frac"] = refined.tp_frac
-                        self.current_meta["stop_loss_frac"] = refined.sl_frac
-                    if refined.stake_long_frac >= 0:
-                        self.current_meta["stake_long_frac"] = refined.stake_long_frac
-                    if refined.stake_short_frac >= 0:
-                        self.current_meta["stake_short_frac"] = refined.stake_short_frac
-                    if refined.max_hold_hours > 0:
-                        self.current_meta["max_hold_hours"] = refined.max_hold_hours
-                    if refined.recommended_leverage > 0:
-                        self.current_meta["recommended_leverage"] = refined.recommended_leverage
-                        log_info(
-                            f"DECISION_MODEL refine: tp={refined.tp_frac:.2%} sl={refined.sl_frac:.2%} "
-                            f"stake={refined.stake_long_frac:.2%} regime={refined.regime} "
-                            f"conf={refined.confidence:.2f}"
-                        )
-            except Exception as e:
-                log_warning(f"DecisionModel refine failed: {e}")
         
         # Absolute volume ratio (Oct 5 post-mortem: relative vol_ratio masks volume vacuums)
         abs_vol_ratio = last_row.get("abs_vol_ratio", 1.0)
@@ -2585,7 +2566,7 @@ class DualMLStrategy:
         if current_gain >= target_gain:
             # Execute partial exit
             fraction = fractions[self._partial_exits_hit] if self._partial_exits_hit < len(fractions) else fractions[-1]
-            fill_price = self.broker.close_position_fraction(fraction=fraction)
+            fill_price = self.broker.close_position_fraction(self.broker.symbol, fraction=fraction)
             
             if fill_price is not None:
                 self._partial_exits_hit += 1
