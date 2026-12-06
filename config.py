@@ -290,7 +290,7 @@ LIQ_ENTRY_MIN_INTENSITY_USD = 5000.0     # entry min trade intensity (separate f
 LIQ_VANISH_BASE_THRESHOLD = 75.0         # base vanish percentage threshold
 LIQ_VANISH_CLAMP_MAX = 95.0              # clamp max for dynamic vanish threshold
 LIQ_IMBALANCE_ENABLED = _get_bool("LIQ_IMBALANCE_ENABLED", True)        # use bid/ask depth ratio
-LIQ_IMBALANCE_THRESHOLD = 2.0             # max bid/ask depth ratio before blocking
+LIQ_IMBALANCE_THRESHOLD = 5.0             # max bid/ask depth ratio before blocking (raised from 2.0 to avoid premature exits on normal asymmetry)
 LIQ_FUNDING_ENABLED = _get_bool("LIQ_FUNDING_ENABLED", True)            # consider funding rate
 LIQ_FUNDING_THRESHOLD_BPS = 5.0           # funding rate threshold in bps (abs value)
 
