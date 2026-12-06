@@ -29,6 +29,7 @@ from config import (
 
 # ── Constants ───────────────────────────────────────────────────────────
 MIN_TRADEABLE_QUANTITY = 0.001
+MIN_ORDER_NOTIONAL = 50.0  # USD minimum notional for market orders (testnet requirement)
 TRADEABLE_QUANTITY_PRECISION = 3
 SIGNAL_LONG = "long"
 SIGNAL_SHORT = "short"
@@ -965,6 +966,29 @@ class BinanceBroker(BaseBroker):
             )
             return BracketResult(success=False, error="qty below minimum")
 
+        # Enforce exchange minimum notional (Binance rejects -4164 otherwise).
+        # Bump up to the smallest qty meeting MIN_ORDER_NOTIONAL if the requested
+        # size is too small; skip the trade if even that bump is unreasonable.
+        if qty * price < MIN_ORDER_NOTIONAL:
+            min_qty = self._quantize_qty(MIN_ORDER_NOTIONAL / price)
+            step = 10 ** (-TRADEABLE_QUANTITY_PRECISION)
+            # Floor-quantization may land just under the minimum; add one step.
+            if min_qty * price < MIN_ORDER_NOTIONAL:
+                min_qty = self._quantize_qty(min_qty + step)
+            # Only accept the bump if it does not exceed 3× the intended qty.
+            if min_qty <= qty * 3:
+                self.logger.info(
+                    f"Order notional {qty*price:.2f} < {MIN_ORDER_NOTIONAL}; "
+                    f"bumping qty {qty:.6f} -> {min_qty:.6f}"
+                )
+                qty = min_qty
+            else:
+                self.logger.warning(
+                    f"Order notional {qty*price:.2f} < {MIN_ORDER_NOTIONAL} and "
+                    f"min qty {min_qty:.6f} would exceed 3× intended size; skipping"
+                )
+                return BracketResult(success=False, error="notional below minimum")
+
         self.set_leverage(symbol, leverage, margin_type="CROSSED")
 
         signal = SIGNAL_LONG if side == "long" else SIGNAL_SHORT
@@ -1147,6 +1171,25 @@ class BinanceBroker(BaseBroker):
                 f"Scale-in qty {qty:.6f} below minimum {MIN_TRADEABLE_QUANTITY}"
             )
             return None
+        # Enforce minimum notional.
+        price = self.get_last_price(sym)
+        if price > 0 and qty * price < MIN_ORDER_NOTIONAL:
+            min_qty = self._quantize_qty(MIN_ORDER_NOTIONAL / price)
+            step = 10 ** (-TRADEABLE_QUANTITY_PRECISION)
+            if min_qty * price < MIN_ORDER_NOTIONAL:
+                min_qty = self._quantize_qty(min_qty + step)
+            if min_qty <= qty * 3:
+                self.logger.info(
+                    f"Scale-in notional {qty*price:.2f} < {MIN_ORDER_NOTIONAL}; "
+                    f"bumping qty {qty:.6f} -> {min_qty:.6f}"
+                )
+                qty = min_qty
+            else:
+                self.logger.warning(
+                    f"Scale-in notional {qty*price:.2f} < {MIN_ORDER_NOTIONAL} and "
+                    f"min qty {min_qty:.6f} would exceed 3× intended size; skipping"
+                )
+                return None
         result = self._create_market_order(sym, side, qty)
         if result is None:
             self.logger.error(f"Scale-in order failed for {sym}")
