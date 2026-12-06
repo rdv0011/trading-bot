@@ -2255,6 +2255,28 @@ class DualMLStrategy:
                     if current_price >= eff_sl:
                         return "trailing_sl"
 
+        # ── Model reversal exit: prioritized over liquidity emergency ──────────
+        # If the model has flagged a weak reversal while we hold a position (and
+        # wants to close/trim), skip the liquidity emergency gate so the downstream
+        # weak-reversal handler can close at breakeven instead of the lib gate
+        # force-closing at an adverse price. Liquidity snapshots are noisy (esp. on
+        # testnet); a model-confirmed thesis invalidation is the stronger signal.
+        _rev = getattr(self, "_last_refined_decision", None)
+        if (
+            _cfg_flag("WEAK_REVERSAL_EXIT_ENABLED", True, self.config)
+            and self.position != 0
+            and self._last_exit_trigger == "weak_reversal"
+            and _rev is not None
+            and getattr(_rev, "exit_action", "hold") in ("full_close", "partial_close")
+        ):
+            log_info(
+                f"[EXIT PRIORITY] deferring to weak_reversal exit "
+                f"(skipping liq_exit) pos={self.position:+.0f} "
+                f"action={getattr(_rev, 'exit_action', 'hold')} "
+                f"frac={getattr(_rev, 'exit_frac', 1.0):.2f}"
+            )
+            return None
+
         # Liquidity emergency override: fires LAST, only when book structure
         # is collapsing. This ensures SL/TP/trailing stop get the first chance
         # to exit at reasonable prices. Fail-open: stale or missing book data
