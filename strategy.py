@@ -1651,9 +1651,9 @@ class DualMLStrategy:
         if self.position == 0 and signal in ("long", "short"):
             conf = self._phase3_15m_confirm(signal, current_price, now, pred=pred, threshold=thr, abs_vol_ratio=abs_vol_ratio)
             if not conf:
-                log_info(f"PHASE 3: 15m confirmation failed ({signal} {pred:+.6f}); holding")
+                log_info(f"15m confirmation failed ({signal} {pred:+.6f}); holding")
                 return
-            log_info(f"PHASE 3: 15m confirmation PASSED ({signal} {pred:+.6f} thr={thr:.5f})")
+            log_info(f"15m confirmation PASSED ({signal} {pred:+.6f} thr={thr:.5f})")
             self._enter_position(signal, current_price, now, pred=pred, threshold=thr, abs_vol_ratio=abs_vol_ratio)
         elif signal in ("long", "short") and self.position != 0:
             same_dir = (
