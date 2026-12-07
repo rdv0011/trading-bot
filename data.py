@@ -1,5 +1,5 @@
 """
-Data pipeline for Dual-ML Bitcoin Trading Bot.
+Data pipeline for Model-Driven Bitcoin Trading Bot.
 Handles: historical data download, feature engineering, label generation,
 train/validation chronological split, and data persistence.
 Self-contained - no dependencies on original modules.

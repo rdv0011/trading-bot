@@ -1,5 +1,5 @@
 """
-Dual-ML Strategy logic for Bitcoin Trading Bot.
+Model-Driven Strategy logic for Bitcoin Trading Bot.
 Combines tactical (15m) signals with model-driven meta-parameters.
 """
 

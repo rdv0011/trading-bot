@@ -1,5 +1,5 @@
 """
-Configuration for Dual-ML Bitcoin Trading Bot.
+Configuration for Model-Driven Bitcoin Trading Bot.
 KEEPING dual-ML architecture: Tactical (15m) + Strategic (1h).
 """
 

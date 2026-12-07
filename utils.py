@@ -1,5 +1,5 @@
 """
-Shared utilities for Dual-ML Bitcoin Trading Bot.
+Shared utilities for Model-Driven Bitcoin Trading Bot.
 """
 
 import re

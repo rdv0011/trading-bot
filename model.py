@@ -1,5 +1,5 @@
 """
-Model pipeline for Dual-ML Bitcoin Trading Bot.
+Model pipeline for Model-Driven Bitcoin Trading Bot.
 Supports: CatBoost model training, persistence, and prediction.
 KEEPS dual-ML architecture: Tactical (15m) + Strategic (1h).
 Self-contained - no dependencies on original modules.

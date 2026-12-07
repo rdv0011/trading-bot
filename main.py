@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Dual-ML Bitcoin Trading Bot - Main Entry Point.
+Model-Driven Bitcoin Trading Bot - Main Entry Point.
 
 Modes:
   - train: Train tactical model on historical data
@@ -349,7 +349,7 @@ def compare_mode(args):
 
 def main():
     parser = argparse.ArgumentParser(
-        description="Dual-ML Bitcoin Trading Bot",
+        description="Model-Driven Bitcoin Trading Bot",
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog="""
 Examples:

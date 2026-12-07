@@ -1,5 +1,5 @@
 """
-Broker interface for Dual-ML Bitcoin Trading Bot.
+Broker interface for Model-Driven Bitcoin Trading Bot.
 Supports: BinanceBroker (live) + MockBroker (simulation).
 Based on original binancebasebroker.py and binancefuturesbroker.py
 """

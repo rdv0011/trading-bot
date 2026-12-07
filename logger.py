@@ -1,5 +1,5 @@
 """
-Unified logging for Dual-ML Bitcoin Trading Bot.
+Unified logging for Model-Driven Bitcoin Trading Bot.
 Based on original binancebasebroker.py's DailyDatedLogHandler.
 """
 

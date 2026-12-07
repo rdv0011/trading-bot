@@ -1,4 +1,4 @@
-# Dual-ML Bitcoin Trading Bot (Simplified)
+# Model-Driven Bitcoin Trading Bot (Simplified)
 
 Minimal trading system for BTCUSDT futures with in-memory tactical model, heuristic meta-params, and 15m entry confirmation filter. No strategic model.
 
