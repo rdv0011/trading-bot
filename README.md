@@ -1,6 +1,6 @@
 # Model-Driven Bitcoin Trading Bot (Simplified)
 
-Minimal trading system for BTCUSDT futures with in-memory tactical model, heuristic meta-params, and 15m entry confirmation filter. No strategic model.
+Minimal trading system for BTCUSDT futures with an in-memory tactical model and model-driven meta-params (DecisionModel), plus a 15m entry confirmation filter.
 
 ## Architecture
 ```
@@ -21,7 +21,7 @@ Minimal trading system for BTCUSDT futures with in-memory tactical model, heuris
 │  │ Position Mgmt & Filters                               │ │
 │  │ - 15m entry confirmation (Phase 3): RSI, volume,      │ │
 │  │   momentum gates before entering                      │ │
-│  │ - Heuristic meta-params replace strategic model       │ │
+│  │ - Model-driven meta-params via DecisionModel       │ │
 │  │ - Adaptive thresholds (ATR, vol ratio, liquidity)    │ │
 │  │ - Trailing SL, circuit breaker, regime gates         │ │
 │  └─────────────────────────────────────────────────────────┘ │
@@ -125,7 +125,7 @@ python main.py simulate --model-dir models/
 1. Loads validation data
 2. Loads tactical model
 3. Runs walk-forward tactical predictions (retrain_every=100 candles)
-4. Gets meta-parameters from heuristic (replaces strategic model)
+4. Gets meta-parameters from the DecisionModel
 5. Simulates trades with MockBroker (fees, slippage, brackets)
 6. Calculates metrics (return, Sharpe, drawdown, win rate)
 7. Saves trades CSV + equity curve
