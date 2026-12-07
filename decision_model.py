@@ -239,6 +239,7 @@ class DecisionModel:
                 regime=regime,
                 volatility=features.get("vol_state", "normal") if features else "normal",
                 confidence=conf,
+                recommended_leverage=0.0,  # don't overwrite existing leverage
             )
 
         # 5️⃣ Exit trigger & action detection
@@ -296,6 +297,10 @@ class DecisionModel:
         # 7️⃣ Partial TP fraction
         partial_tp_frac = tp_frac / max(1, self._partial_levels) if tp_frac > 0 else 0.0
 
+        # 8️⃣ Regime-based leverage (matches legacy heuristic)
+        regime_lev_map = {"trend": 5.0, "high_vol": 2.0, "chop": 1.0}
+        recommended_leverage = regime_lev_map.get(regime, 1.0)
+
         return RefinedDecision(
             enter=True,
             side=("long" if tactical_pred > 0 else "short" if tactical_pred < 0 else None),
@@ -311,6 +316,7 @@ class DecisionModel:
             exit_frac=exit_frac,
             scale_up_frac=scale_up_frac,
             partial_tp_frac=partial_tp_frac,
+            recommended_leverage=recommended_leverage,
         )
 
     @staticmethod
