@@ -49,8 +49,8 @@ Minimal trading system for BTCUSDT futures with an in-memory tactical model and 
 ## Quick Start
 
 ```bash
-# 1. Install dependencies
-pip install catboost pandas numpy scikit-learn python-dotenv
+# 1. Use the provided Python environment in the venv directory
+cd /home/armbian/trading-bot/venv/bin && source activate && cd /home/armbian/trading-bot
 
 # 2. Create .env file from template
 cp .env.example .env
