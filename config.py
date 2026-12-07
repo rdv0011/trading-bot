@@ -224,13 +224,13 @@ LIQ_EXIT_GRACE_PERIOD_MIN = 10               # minutes to suppress liq_exit afte
 # Spread-aware entry gate: block entries when spread exceeds this threshold
 SPREAD_ENTRY_GATE_BPS = 20.0                # bps threshold for entry gate
 
-# ── Position Scaling (Phase 3) ─────────────────────────────────────────
+# ── Position Scaling ────────────────────────────────────────────────
 SCALING_ENABLED = _get_bool("SCALING_ENABLED", True)
 MAX_SCALE_COUNT = 2                   # scale-ins allowed after initial entry
 SCALE_CONFIRM_BARS = 2                # same-direction bars to confirm a scale-up
 SCALE_STAKE_FRAC = 0.5                # scale-in stake = fraction of current position
 
-# ── Partial Exit (Phase 3) ─────────────────────────────────────────────
+# ── Partial Exit ────────────────────────────────────────────────────
 PARTIAL_EXIT_ENABLED = _get_bool("PARTIAL_EXIT_ENABLED", True)
 PARTIAL_EXIT_FRACTION = 0.33          # fraction closed on first reversal signal
 REVERSAL_FULL_CLOSE_STREAK = 2        # reversal signals before full close
@@ -327,11 +327,11 @@ COST_STAKE_POWER_MAX = 0.7                # maximum confidence power when costs 
 COST_SLIPPAGE_TOD_ENABLED = _get_bool("COST_SLIPPAGE_TOD_ENABLED", True) # time-of-day slippage model
 COST_SLIPPAGE_TOD_WINDOWS = {"00-06": 1.5, "06-12": 1.0, "12-18": 0.8, "18-24": 1.2}  # mult per window
 
-# ── Trade Cooldown (Phase 3) ───────────────────────────────────────────
+# ── Trade Cooldown ──────────────────────────────────────────────────
 TRADE_COOLDOWN_ENABLED = _get_bool("TRADE_COOLDOWN_ENABLED", True)
 TRADE_COOLDOWN_MINUTES = 30           # minimum gap between new entries
 
-# ── Hybrid 15m Entry Confirmation Filter (Phase 3) ─────────────────────
+# ── Hybrid 15m Entry Confirmation Filter ────────────────────────────
 # Validate 1h tactical signals using 15m data (RSI, volume, momentum) before
 # entering trades. Blocks entries that conflict with the 15m picture.
 CONFIRM_15M_ENABLED = _get_bool("CONFIRM_15M_ENABLED", True)

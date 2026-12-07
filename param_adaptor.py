@@ -217,8 +217,7 @@ class ParameterAdaptor:
     # ── entry point ────────────────────────────────────────────────────────
 
     def adapt(self, iteration: int, last_row: Any, pred: float,
-              atr14: float, ema_slope: float, rsi_last: Optional[float],
-              ema_period: int) -> None:
+              atr14: float, ema_slope: float, rsi_last: Optional[float]) -> None:
         """
         Run all adapters.  Call once per live iteration after drift detection
         but before entry gating so adapted values apply to the current decision.

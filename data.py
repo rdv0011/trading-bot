@@ -532,7 +532,7 @@ def compute_vol_ratio_from_klines(
     return float(vol_short / vol_long)
 
 
-# ── Phase 3: 15m Confirmation Helpers ──────────────────────────────────
+# 15m Confirmation Helpers
 def compute_rsi(close: pd.Series, period: int = 14) -> pd.Series:
     """
     Compute the Relative Strength Index (RSI) using Wilder's EMA smoothing.

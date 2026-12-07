@@ -338,7 +338,7 @@ class DualMLStrategy:
         self.spread_history: List[float] = []
         self.depth_history: List[float] = []
 
-        # ── Dynamic Parameter Adaptor (Phase 3 improvement) ──
+        # ── Dynamic Parameter Adaptor ──
         # Dynamically adapts key parameters based on observed market conditions
         # and model behavior, with hard safety bounds.
         self._param_adaptor = ParameterAdaptor(self)
@@ -1371,7 +1371,6 @@ class DualMLStrategy:
             atr14=self._last_atr14,
             ema_slope=ema_slope if 'ema_slope' in locals() else None,
             rsi_last=None,  # will be fetched in phase3 if needed
-            ema_period=TREND_FILTER_EMA_PERIOD if 'TREND_FILTER_EMA_PERIOD' in locals() else 50,
         )
 
         current_price = self.broker.get_last_price()
@@ -1589,7 +1588,7 @@ class DualMLStrategy:
             )
             return
 
-        # Phase 3: cooldown blocks new FLAT entries only
+        # Cooldown blocks new flat entries only
         if (
             self.position == 0
             and signal in ("long", "short")
@@ -2687,7 +2686,7 @@ class DualMLStrategy:
         if self.position == 0 and signal in ("long", "short"):
             self._enter_position(signal, current_price, current_time, pred=pred, threshold=threshold)
 
-    # ── Phase 3: Hybrid 15m Entry Confirmation Filter ─────────────────────
+    # ── Hybrid 15m Entry Confirmation Filter ─────────────────────
     def _phase3_15m_confirm(self, side: str, price: float, timestamp: datetime,
                             pred: float = 0.0, threshold: float = 0.0,
                             abs_vol_ratio: float = 1.0) -> bool:
@@ -2895,7 +2894,7 @@ class DualMLStrategy:
         log_info(f"LIVE ENTRY {side.upper()} @ {self.entry_price:.2f} | Meta: {json.dumps(self.current_meta, default=str)}")
 
     def _scale_in_live(self, signal: str, price: float, timestamp: datetime, pred: float = 0.0, threshold: float = 0.0, abs_vol_ratio: float = 1.0) -> None:
-        """Phase 3: scale into an open position on a same-direction signal.
+        """Scale into an open position on a same-direction signal.
 
         Adds SCALE_STAKE_FRAC-sized stake (optionally confidence-scaled) via
         broker.scale_in, re-reconciles from the broker's actual fill, and re-
@@ -3032,7 +3031,7 @@ class DualMLStrategy:
         )
 
     def _handle_opposite_live(self, signal: str, price: float, timestamp: datetime) -> None:
-        """Phase 3: opposite-direction signal while in position.
+        """Opposite-direction signal while in position.
 
         Disabled (legacy): no-op on opposite signal (live never flips).
         Enabled: first reversal partially closes PARTIAL_EXIT_FRACTION; on the
@@ -3248,7 +3247,7 @@ class DualMLStrategy:
         self.current_trade = None
 
         # Keep last_entry_time from entry for cooldown (not reset on exit)
-        # Phase 3: reset streaks/trail/scale
+        # Reset streaks/trail/scale
         self.trail_extreme = 0.0
         self.scale_count = 0
         self.same_dir_streak = 0

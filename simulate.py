@@ -227,7 +227,7 @@ class MockBroker:
         if exit_reason and self.position != 0:
             self._execute_exit(idx, exit_reason, close_price)
 
-        # Phase 3 cooldown: block NEW flat-position entries within N minutes of the
+        # Cooldown: block NEW flat-position entries within N minutes of the
         # previous entry (does NOT block exits, scaling, or partial-exits).
         if (
             self.position == 0
@@ -246,7 +246,7 @@ class MockBroker:
             self.same_dir_streak = 0
             self.reversal_streak = 0
 
-        # Same-direction signal while in position -> scaling (Phase 3)
+        # Same-direction signal while in position -> scaling
         elif (
             signal in ("long", "short")
             and self.position != 0
@@ -265,7 +265,7 @@ class MockBroker:
                 self._scale_in(idx, signal, close_price)
                 self.same_dir_streak = 0
 
-        # Opposite-direction signal while in position -> partial exit / full close+flip (Phase 3)
+        # Opposite-direction signal while in position -> partial exit / full close+flip
         elif signal == "long" and self.position < 0:
             self._handle_reversal(idx, "long", close_price)
         elif signal == "short" and self.position > 0:
@@ -313,7 +313,7 @@ class MockBroker:
         self.entry_time = self.df.index[idx]
         self.entry_equity = self.equity
 
-        # Phase 3 state
+        # state
         self.last_entry_time = self.df.index[idx]
         self.trail_extreme = 0.0
         self.scale_count = 0
@@ -409,7 +409,7 @@ class MockBroker:
         self.entry_price = 0.0
         self.entry_time = None
 
-        # Phase 3: reset streaks/trail but KEEP last_entry_time (cooldown basis persists)
+        # Reset streaks/trail but KEEP last_entry_time (cooldown basis persists)
         self.trail_extreme = 0.0
         self.scale_count = 0
         self.same_dir_streak = 0
@@ -421,7 +421,7 @@ class MockBroker:
         """Opposite-direction signal while in position.
 
         Legacy (PARTIAL_EXIT_ENABLED=False): immediate full close + flip.
-        Phase 3 (enabled): close PARTIAL_EXIT_FRACTION on first reversal;
+        Enabled: close PARTIAL_EXIT_FRACTION on first reversal;
         full close + flip on REVERSAL_FULL_CLOSE_STREAK-th consecutive reversal.
         """
         if not _cfg_flag("PARTIAL_EXIT_ENABLED", True):
@@ -444,7 +444,7 @@ class MockBroker:
             self._partial_close(idx, side, close_price)
 
     def _scale_in(self, idx: int, side: str, close_price: float) -> None:
-        """Phase 3: add SCALE_STAKE_FRAC of original quantity to an open position."""
+        """Add SCALE_STAKE_FRAC of original quantity to an open position."""
         if self.position == 0 or self.current_trade is None:
             return
 
@@ -477,7 +477,7 @@ class MockBroker:
         )
 
     def _partial_close(self, idx: int, side: str, close_price: float) -> None:
-        """Phase 3: close PARTIAL_EXIT_FRACTION of open position, keep the rest."""
+        """Close PARTIAL_EXIT_FAC of open position, keep the rest."""
         if self.position == 0 or self.current_trade is None:
             return
 

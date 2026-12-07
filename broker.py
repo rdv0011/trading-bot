@@ -1275,7 +1275,7 @@ class BinanceBroker(BaseBroker):
         (enlarged) position, using the current entry price as the reference.
 
         Used after a scale-in so the stop/take levels follow the weighted-
-        average entry of the scaled position (plan Phase 3).
+        average entry of the scaled position.
 
         Returns:
             New BracketOrderResult, or None if position/entry unavailable or placement failed.

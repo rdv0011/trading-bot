@@ -19,7 +19,7 @@ Minimal trading system for BTCUSDT futures with an in-memory tactical model and 
 │                                                             │
 │  ┌─────────────────────────────────────────────────────────┐ │
 │  │ Position Mgmt & Filters                               │ │
-│  │ - 15m entry confirmation (Phase 3): RSI, volume,      │ │
+│  │ - 15m entry confirmation: RSI, volume,      │ │
 │  │   momentum gates before entering                      │ │
 │  │ - Model-driven meta-params via DecisionModel       │ │
 │  │ - Adaptive thresholds (ATR, vol ratio, liquidity)    │ │
@@ -157,7 +157,7 @@ python main.py live \
 
 **Features:**
 - **Phase 2**: Tactical model trained in-memory on 180 days of 1h data at startup (no disk persistence)
-- **Phase 3**: 15m entry confirmation filter - validates 1h signals using 15m data (RSI, volume z-score, momentum)
+- 15m entry confirmation filter - validates 1h signals using 15m data (RSI, volume z-score, momentum)
 - No periodic retraining (WALKFORWARD_RETRAIN_EVERY=0)
 - Rate limiter (1000 weight/min)
 - Circuit breaker on -1003 errors
@@ -242,7 +242,7 @@ FEE = 0.0004                          # SIMULATION_FEE
 SLIPPAGE = 0.0003                     # SIMULATION_SLIPPAGE
 WALKFORWARD_RETRAIN_EVERY = 0         # Disabled (Phase 2)
 
-# Phase 3: 15m Confirmation Filter
+# 15m Confirmation Filter
 CONFIRM_15M_ENABLED = True            # Enable 15m entry confirmation
 CONFIRM_15M_TF = "15m"                # Confirmation timeframe
 CONFIRM_15M_LIMIT = 200               # Candles to fetch (~50h)
@@ -283,7 +283,7 @@ CONFIRM_15M_MOMENTUM_MIN = 0.0005     # Min abs momentum (|pct_change|) required
 | Feature | Description |
 |---------|-------------|
 | Phase 2: In-memory training | Tactical model trained on 180 days of 1h data at startup, no disk persistence |
-| Phase 3: 15m confirmation | RSI(14), volume z-score, momentum filters validate 1h signals before entry |
+| 15m confirmation | RSI(14), volume z-score, momentum filters validate 1h signals before entry |
 | Walk-forward disabled | No periodic retraining (WALKFORWARD_RETRAIN_EVERY=0) |
 | Regime detection | trend / chop / high_vol classification |
 | Bracket orders | Automatic TP/SL on entry |
