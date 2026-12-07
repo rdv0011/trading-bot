@@ -3077,6 +3077,14 @@ class DualMLStrategy:
         if self.position == 0:
             return
 
+        # Initialize all variables that might be used later
+        avg_expected_profit = 0.0
+        effective_cost = 0.0
+        spread = slippage = commission = financing = 0.0
+        trade_id = ""
+        notional = 0.0
+        raw_pnl = 0.0
+        entry_price = 0.0
         side = "long" if self.position > 0 else "short"
 
         # Delegate to broker; broker.close_position() uses its own symbol/position
