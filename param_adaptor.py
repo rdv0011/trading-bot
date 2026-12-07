@@ -116,12 +116,12 @@ class DriftThresholdConfig:
 @dataclass
 class TrendFilterConfig:
     """Adaptation bounds for trend filter params."""
-    slope_lookback: int = 50
-    slope_lookback_min: int = 20
-    slope_lookback_max: int = 100
-    slope_multiplier: float = 0.5  # threshold = multiplier × ATR
-    slope_multiplier_min: float = 0.2
-    slope_multiplier_max: float = 1.0
+    slope_lookback: int = 5
+    slope_lookback_min: int = 5
+    slope_lookback_max: int = 20
+    slope_multiplier: float = 0.1  # threshold = multiplier × ATR
+    slope_multiplier_min: float = 0.1
+    slope_multiplier_max: float = 0.2
     high_vol_threshold: float = 2.0   # slope std > 2× median → wider lookback
     low_vol_threshold: float = 0.5    # slope std < 0.5× median → narrower lookback
 

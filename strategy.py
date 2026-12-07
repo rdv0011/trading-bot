@@ -1245,18 +1245,46 @@ class DualMLStrategy:
         self._last_tactical_pred = float(pred) if not np.isnan(pred) else 0.0
         thr = self._current_threshold()
 
-        # Trend filter: compute EMA trend direction
+        last_row = df_feat.iloc[-1]
+        current_atr14 = float(last_row.get("atr14", 0.0) or 0.0)
+
+        # Trend filter: compute fast EMA trend direction for quick reaction.
+        #
+        # Two-part detection (model-centric):
+        #   1. Fast DecisionModel-style regime signal (vol_ratio = vol_12 / vol_48;
+        #      regime "trend" when vol_ratio < 1.0) which flags trend formation
+        #      ahead of the EMA.
+        #   2. Fast EMA confirmation (period 20, slope lookback 5 bars) for direction.
+        #
+        # Together these catch trends far earlier than the old EMA(50) /
+        # slope-lookback-50 setup, so short entries open near the start of a
+        # local downtrend instead of much later.
         trend_direction = "neutral"
+        fast_trend_from_model = False
         if _cfg_flag("TREND_FILTER_ENABLED", True, self.config):
-            ema_period = int(_cfg_flag("TREND_FILTER_EMA_PERIOD", 50, self.config))
+            # Fast regime signal from current bar features (same vol_ratio logic
+            # as DecisionModel._detect_regime_from_features): low vol_ratio
+            # means ordered/trending price action.
+            vol_12 = float(last_row.get("vol_12", 0.0) or 0.0)
+            vol_48 = float(last_row.get("vol_48", 0.0) or 0.0)
+            vol_ratio = vol_12 / max(vol_48, 1e-8)
+            fast_trend_from_model = vol_ratio < 1.0
+
+            # Use fast EMA period (default 20) for quicker trend detection
+            ema_period = int(_cfg_flag("TREND_FILTER_EMA_PERIOD", 20, self.config))
             close_prices = df_tactical["close"]
             if len(close_prices) >= ema_period:
                 ema_series = close_prices.ewm(span=ema_period, adjust=False).mean()
                 ema = ema_series.iloc[-1]
                 current_price = close_prices.iloc[-1]
-                slope_lookback = int(getattr(self, "_adapted_trend_slope_lookback", _cfg_flag("TREND_FILTER_EMA_SLOPE_LOOKBACK", 50, self.config)))  # Increased from 20 to 50
+
+                # Short slope lookback (default 5 bars) for fast reaction to trend changes.
+                # Allow ParameterAdaptor to override with adapted values if present.
+                slope_lookback = int(getattr(self, "_adapted_trend_slope_lookback",
+                                             _cfg_flag("TREND_FILTER_EMA_SLOPE_LOOKBACK", 5, self.config)))
                 ema_prev = ema_series.iloc[-1 - slope_lookback] if len(ema_series) > slope_lookback else ema
                 ema_slope = ema - ema_prev
+
                 # Slope-aware trend: price must be on the "correct" side of the EMA
                 # AND the EMA itself must be rising (for up) / falling (for down).
                 # This prevents longs while price is momentarily above a flat/rolling-over EMA.
@@ -1264,16 +1292,32 @@ class DualMLStrategy:
                     trend_direction = "up"
                 elif current_price < ema and ema_slope < 0:
                     trend_direction = "down"
-                else:
-                    trend_direction = "neutral"
+
                 # Only allow trading if the slope magnitude is significant
-                slope_mult = float(getattr(self, "_adapted_trend_slope_multiplier", 0.5))
-                if abs(ema_slope) < slope_mult * self._last_atr14:  # EMA slope magnitude must be significant
+                # (lowered threshold so gentle trends still register)
+                slope_mult = float(getattr(self, "_adapted_trend_slope_multiplier",
+                                           _cfg_flag("TREND_FILTER_SLOPE_MULT", 0.1, self.config)))
+                if abs(ema_slope) < slope_mult * max(current_atr14, 1e-8):
                     trend_direction = "neutral"
+
+                # DecisionModel regime as primary fast trend signal:
+                # model reacts to trend formation via vol_ratio before EMA catches up.
+                # When model says "trend", trust it and use EMA only for direction.
+                if fast_trend_from_model:
+                    if current_price > ema:
+                        trend_direction = "up"
+                    elif current_price < ema:
+                        trend_direction = "down"
+                    # If price near EMA, keep EMA-based direction
+
                 log_debug(
                     f"[TREND FILTER] EMA({ema_period})={ema:.2f}, price={current_price:.2f}, "
-                    f"ema_slope={ema_slope:+.2f} ({slope_lookback}b), trend={trend_direction}"
+                    f"ema_slope={ema_slope:+.2f} ({slope_lookback}b), vol_ratio={vol_ratio:.2f}, "
+                    f"trend={trend_direction}"
                 )
+
+        # Stash latest ATR14 for the trailing stop (Phase 2)
+        self._last_atr14 = current_atr14
 
         # Use separate short threshold (prefer adapted value from ParameterAdaptor)
         short_thr = float(getattr(self, "_adapted_short_threshold", _cfg_flag("ABSOLUTE_THRESHOLD_SHORT", 0.0005, self.config)))
@@ -1292,10 +1336,9 @@ class DualMLStrategy:
             trend_direction=trend_direction
         )
 
-        # Stash latest ATR14 for the trailing stop (Phase 2)
-        self._last_atr14 = float(df_feat.iloc[-1].get("atr14", 0.0) or 0.0)
-        last_row = df_feat.iloc[-1]
-        
+        # last_row and current_atr14 are set above (used by the trend filter
+        # and DecisionModel meta-params).
+
         # ── Market Structure Drift Detection ─────────────────────────────
         # Track prediction distribution for drift detection
         self._drift.update(last_row, pred)
@@ -1314,7 +1357,11 @@ class DualMLStrategy:
         # ── DecisionModel: model-centric meta-params (replaces heuristic) ──
         self._apply_decision_model(last_row, pred)
 
-        # ── Dynamic Parameter Adaptation ──
+        # Fast trend signal from DecisionModel regime (vol_ratio based, reacts in ~12-48 bars)
+        # Use this as a quick trend indicator before the slower EMA filter
+        # fast_trend_from_model = self.current_meta.get("regime") == "trend"  # removed - regime handled inline
+
+        # ── Dynamic Parameter Adaptation ── ──
         # Run parameter adapters after meta-params update and drift detection,
         # but before entry gating so adapted values apply to current decision.
         self._param_adaptor.adapt(
