@@ -354,6 +354,7 @@ class DualMLStrategy:
         # Refined decision state (from DecisionModel)
         self._last_refined_decision: Optional[RefinedDecision] = None
         self._last_exit_trigger: Optional[str] = None
+        self.scale_up_frac: float = 0.0
 
         # Phase 2/3 state (mirrors MockBroker in simulate.py)
         self.trail_extreme = 0.0
@@ -1172,6 +1173,15 @@ class DualMLStrategy:
                     if refined.max_exposure_frac > 0:
                         self.current_meta["max_exposure_frac"] = refined.max_exposure_frac
                     self.current_meta["regime"] = refined.regime
+                    self.current_meta["volatility"] = refined.volatility
+                    self.current_meta["allow_trading"] = refined.allow_trading
+                    # Apply model-decided scale-up fraction
+                    self.scale_up_frac = float(refined.scale_up_frac or 0.0)
+                    self.current_meta["scale_up_frac"] = self.scale_up_frac
+                    self.current_meta["margin_type"] = refined.margin_type
+                    self.current_meta["model_side"] = refined.side
+                    # Store model confidence for entry/exit gating
+                    self.current_meta["model_confidence"] = refined.confidence
                     # Store refined decision for exit logic
                     self._last_refined_decision = refined
                     self._last_exit_trigger = refined.exit_trigger
@@ -1361,7 +1371,7 @@ class DualMLStrategy:
                     # Reduce the position size without touching the R-multiple
                     # partial-exit bookkeeping (those track profit-taking levels,
                     # not flip-driven de-risking).
-                    frac = float(self._last_refined_decision.exit_frac or 0.0)
+                    frac = float(self._last_refined_decision.partial_tp_frac or self._last_refined_decision.exit_frac or 0.0)
                     if 0.0 < frac < 1.0:
                         fill_price = self.broker.close_position_fraction(
                             self.broker.symbol, fraction=frac
@@ -1571,6 +1581,12 @@ class DualMLStrategy:
                     f"blocked {pred:+.6f} entry"
                 )
 
+        # Allow trading gate from DecisionModel (Improvement 6): if the model
+        # has signaled that trading is not allowed, skip entry entirely.
+        if not self.current_meta.get("allow_trading", True):
+            log_warning("Model disallows trading; skipping entry")
+            signal = "hold"
+
         if signal in ("long", "short"):
             log_debug(
                 f"DECISION iter={self._iteration} pred={pred:+.6f} "
@@ -1653,7 +1669,7 @@ class DualMLStrategy:
         return float(position_size)
 
     def _confidence_scaled_stake(self, base_stake: float, pred: float, threshold: float,
-                                  abs_vol_ratio: float = 1.0) -> float:
+                                  abs_vol_ratio: float = 1.0, model_confidence: float | None = None) -> float:
         """Scale stake fraction by prediction confidence and volatility.
 
         Uses sqrt scaling (diminishing returns) with a hard cap to avoid
@@ -1666,7 +1682,7 @@ class DualMLStrategy:
         if threshold <= 0 or pred == 0:
             return base_stake
         
-        confidence = abs(pred) / threshold
+        confidence = model_confidence if model_confidence is not None else abs(pred) / threshold
         
         # Cost-to-edge: adjust confidence power based on recent cost performance
         power = float(_cfg_flag("CONFIDENCE_STAKE_POWER", 0.5, self.config))
@@ -2696,6 +2712,13 @@ class DualMLStrategy:
 
     def _enter_position(self, side: str, price: float, timestamp: datetime, pred: float = 0.0, threshold: float = 0.0, abs_vol_ratio: float = 1.0) -> None:
         """Open new position with optional confidence-weighted stake scaling."""
+        # Validate entry side against model-decided side (Improvement 5)
+        model_side = self.current_meta.get("model_side")
+        if model_side is not None and model_side != side:
+            log_warning(
+                f"Model side {model_side} disagrees with entry side {side}; skipping entry"
+            )
+            return
         # ATR-based risk position sizing (improvement #8)
         atr14_val = getattr(self, '_last_atr14', 0.0)
         price_val = float(price)
@@ -2714,9 +2737,20 @@ class DualMLStrategy:
 
         # Confidence-weighted scaling (Improvement 1) + dynamic sizing
         if threshold > 0 and pred != 0:
-            stake_frac = self._confidence_scaled_stake(base_stake_frac, pred, threshold, abs_vol_ratio=abs_vol_ratio)
+            stake_frac = self._confidence_scaled_stake(base_stake_frac, pred, threshold, abs_vol_ratio=abs_vol_ratio, model_confidence=self.current_meta.get("model_confidence", None))
         else:
             stake_frac = base_stake_frac
+
+        # Enforce max_exposure_frac (Improvement 7): cap total position notional
+        max_exposure = float(self.current_meta.get("max_exposure_frac", 1.0))
+        leverage_val = float(leverage) if leverage is not None else 1.0
+        max_stake_frac = max_exposure / leverage_val if leverage_val > 0 else max_exposure
+        if max_stake_frac > 0 and stake_frac > max_stake_frac:
+            log_debug(
+                f"Max exposure cap {max_exposure:.2f} exceeded; "
+                f"capping stake_frac {stake_frac:.4f} -> {max_stake_frac:.4f}"
+            )
+            stake_frac = max_stake_frac
 
         result = self.broker.open_position(
             side=side,
@@ -2724,6 +2758,7 @@ class DualMLStrategy:
             leverage=leverage,
             stop_loss_frac=self.current_meta["stop_loss_frac"],
             take_profit_frac=self.current_meta["take_profit_frac"],
+            margin_type=self.current_meta.get("margin_type", "CROSSED"),
         )
         if result is None or not getattr(result, "success", False):
             log_warning(f"Entry {side.upper()} FAILED: {getattr(result, 'error', 'no result')}")
@@ -2839,11 +2874,12 @@ class DualMLStrategy:
             log_debug(f"Scale-in skipped: profit {gain_r:.2f}R < minimum {min_profit_r:.2f}R")
             return
 
-        # Scale-in quantity with optional confidence weighting + dynamic sizing
+        # Scale-in quantity with model scale-up fraction or config default
         base_qty = self._initial_qty or abs(self.current_trade.get("qty", 0.0))
-        add_qty = base_qty * float(_cfg_flag("SCALE_STAKE_FRAC", 0.33, self.config))
+        scale_up_frac = float(getattr(self, "scale_up_frac", None) or _cfg_flag("SCALE_STAKE_FRAC", 0.33, self.config))
+        add_qty = base_qty * scale_up_frac
         if threshold > 0 and pred != 0 and add_qty > 0:
-            conf_factor = self._confidence_scaled_stake(1.0, pred, threshold, abs_vol_ratio=abs_vol_ratio)
+            conf_factor = self._confidence_scaled_stake(1.0, pred, threshold, abs_vol_ratio=abs_vol_ratio, model_confidence=self.current_meta.get("model_confidence", None))
             add_qty = add_qty * conf_factor
         if add_qty <= 0:
             return

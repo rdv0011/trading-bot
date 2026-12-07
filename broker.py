@@ -941,6 +941,7 @@ class BinanceBroker(BaseBroker):
         leverage: int,
         stop_loss_frac: float,
         take_profit_frac: float,
+        margin_type: str = "CROSSED",
     ) -> BracketResult:
         """
         Strategy-friendly entry. Computes quantity from equity/stake/leverage,
@@ -989,7 +990,7 @@ class BinanceBroker(BaseBroker):
                 )
                 return BracketResult(success=False, error="notional below minimum")
 
-        self.set_leverage(symbol, leverage, margin_type="CROSSED")
+        self.set_leverage(symbol, leverage, margin_type=margin_type)
 
         signal = SIGNAL_LONG if side == "long" else SIGNAL_SHORT
         return self.open_position_with_bracket(
