@@ -77,7 +77,7 @@ class MockBroker:
         self.trades: List[Dict] = []
         self.equity_curve: List[Dict] = []
 
-        # Current meta-params (from strategic ML)
+        # Current meta-params (from DecisionModel)
         self.current_meta = {
             "stake_long_frac": STAKE_LONG_FRAC_DEFAULT,
             "stake_short_frac": STAKE_SHORT_FRAC_DEFAULT,
@@ -182,7 +182,7 @@ class MockBroker:
         return None
 
     def update_meta(self, meta_params: Dict) -> None:
-        """Update meta-parameters from strategic ML."""
+        """Update meta-parameters from DecisionModel."""
         self.current_meta.update(meta_params)
 
     def update_sl_order(self, symbol: str, new_sl_price: float, threshold: float = 0.005) -> bool:
@@ -341,7 +341,7 @@ class MockBroker:
             max_hold_hours=self.current_meta["max_hold_hours"],
             regime=self.current_meta["regime"],
             tactical_pred=0.0,
-            strategic_params=self.current_meta.copy(),
+            decision_params=self.current_meta.copy(),
             equity_before=self.entry_equity,
         )
 

@@ -1,6 +1,6 @@
 """
 Dual-ML Strategy logic for Bitcoin Trading Bot.
-Combines tactical (15m) signals with strategic (1h) meta-parameters.
+Combines tactical (15m) signals with model-driven meta-parameters.
 """
 
 import numpy as np
@@ -891,7 +891,6 @@ class DualMLStrategy:
 
         self._sleep_seconds = sleep_seconds
         self._tactical_window = getattr(self, "_tactical_window", 200)
-        self._strategic_window = getattr(self, "_strategic_window", 500)
 
         self._install_shutdown_signal_handlers()
 
@@ -926,7 +925,7 @@ class DualMLStrategy:
                 break
 
     def _refresh_models(self) -> None:
-        """Hot-swap tactic/strategic models from disk when a newer model is found.
+        """Hot-swap tactic model from disk when a newer model is found.
 
         Training may run in a separate process; reload when the on-disk meta
         'saved_at' is newer than the model currently loaded so live trading
@@ -935,7 +934,7 @@ class DualMLStrategy:
         from model import CatBoostModel
         if not self.model_dir:
             return
-        # Only refresh tactical model; strategic model was removed in Phase 1
+        # Only refresh tactical model (strategic model was removed in Phase 1)
         # (strategic model was deprecated and eliminated — no disk artifacts,
         # no hot-swap, no mid-trade state changes).
         model_type = "tactical"

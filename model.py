@@ -66,7 +66,7 @@ class MultiOutputCatBoost:
 class CatBoostModel:
     """
     Wrapper for CatBoostRegressor with train, save, load, predict.
-    Supports both tactical and strategic models.
+    Supports tactical models.
     """
 
     def __init__(
@@ -86,8 +86,6 @@ class CatBoostModel:
         # Select params based on model type
         if self.model_type == "tactical":
             self.default_params = TACTICAL_MODEL_PARAMS.copy()
-        elif self.model_type == "strategic":
-            self.default_params = STRATEGIC_MODEL_PARAMS.copy()
         else:
             raise ValueError(f"Unknown model_type: {self.model_type}")
 
@@ -175,8 +173,7 @@ class CatBoostModel:
         """
         Train CatBoost model on provided data.
 
-        If target_cols is given, trains a multi-output regressor on those
-        target columns (used by the strategic model for trade parameters).
+        If target_cols is given, trains a multi-output regressor on those target columns.
 
         Validation: requires at least ``MIN_TREES * 10`` rows of data.
         If early stopping produces fewer than ``MIN_TREES`` trees, retrains
@@ -542,19 +539,8 @@ def rolling_tactical_predict(
     return result
 
 
-# ── Strategic Prediction (Batch) ───────────────────────────────────────
-def strategic_batch_predict(
-    df: pd.DataFrame,
-    model: CatBoostModel,
-    feature_cols: List[str],
-) -> pd.Series:
-    """Batch prediction using tactical model on entire dataset."""
-    return model.predict(df, feature_cols)
-
-
-# ── Meta-Parameter Bounds (formerly from strategic model) ────────────────
-# These are now computed heuristically in strategy.py, but bounds remain
-# for reference and validation.
+# ── Meta-Parameter Bounds (heuristic reference) ──────────────────────────
+# These bounds are used for validation of model-derived meta-parameters.
 META_PARAM_BOUNDS = {
     "recommended_leverage": (1.0, 10.0, 1.0),
     "max_exposure_frac": (0.0, 1.0, 0.5),

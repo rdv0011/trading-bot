@@ -232,7 +232,7 @@ TRADE_CSV_FIELDS = [
     "total_cost_frac",
     # ── ML / strategy metadata ─────────────────────────────────────────
     "tactical_pred",      # Tactical ML prediction at entry
-    "strategic_params",   # JSON string of strategic meta-params
+    "decision_meta",      # DecisionModel-derived meta-params at entry
 ]
 
 def _get_trade_csv_path() -> Path:
