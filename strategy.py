@@ -1587,6 +1587,11 @@ class DualMLStrategy:
             log_warning("Model disallows trading; skipping entry")
             signal = "hold"
 
+        # Extreme volatility gate from DecisionModel (Improvement 3)
+        if self.current_meta.get("volatility") == "extreme":
+            log_warning("Model reports extreme volatility; skipping entry")
+            signal = "hold"
+
         if signal in ("long", "short"):
             log_debug(
                 f"DECISION iter={self._iteration} pred={pred:+.6f} "
