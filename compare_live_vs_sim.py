@@ -79,7 +79,7 @@ _LIVE_CSV_COLS = {
     "regime",
     "exit_reason",
     "tactical_pred",
-    "strategic_params",
+    "decision_meta",
 }
 
 

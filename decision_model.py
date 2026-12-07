@@ -62,7 +62,7 @@ class RefinedDecision:
     scale_up_frac: float = 0.0
     # Partial-TP fraction (first R-multiple level)
     partial_tp_frac: float = 0.0
-    # Pass-through from strategic meta
+    # Pass-through from DecisionModel / heuristic meta-params
     allow_trading: bool = True
     recommended_leverage: float = 1.0
     max_exposure_frac: float = 0.5

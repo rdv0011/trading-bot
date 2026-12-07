@@ -299,7 +299,7 @@ def log_trade_entry(
     max_hold_hours: float = 0.0,
     regime: str = "",
     tactical_pred: float = 0.0,
-    strategic_params: Optional[dict] = None,
+    decision_meta: Optional[dict] = None,
     equity_before: float = 0.0,
 ) -> Dict[str, Any]:
     """
@@ -352,7 +352,7 @@ def log_trade_entry(
         "funding_frac": "",
         "total_cost_frac": "",
         "tactical_pred": round(tactical_pred, 6),
-        "strategic_params": json.dumps(strategic_params) if strategic_params else "",
+        "decision_meta": json.dumps(decision_params) if decision_params else "",
         "_notional": notional,
     }
 

@@ -1785,7 +1785,7 @@ class BinanceBroker(BaseBroker):
 
     def set_leverage(self, symbol: str, leverage: int, margin_type: str = "CROSSED") -> bool:
         sym = symbol or self.symbol
-        # Binance requires integer leverage; strategic model emits floats (e.g. 3.33).
+        # Binance requires integer leverage; recommended_leverage may be a float (e.g. 3.33).
         leverage = int(round(leverage)) if leverage is not None else leverage
         try:
             positions = self.client.futures_position_information(symbol=sym)  # type: ignore[attr-defined]

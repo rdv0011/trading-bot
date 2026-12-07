@@ -724,7 +724,6 @@ class MockBroker:
 def run_simulation(
     df_val: pd.DataFrame,
     tactical_preds: pd.Series,
-    strategic_meta_params: List[Dict],
     config: Any = None,
 ) -> Tuple[pd.DataFrame, Dict[str, float], pd.DataFrame]:
     """
@@ -733,7 +732,6 @@ def run_simulation(
     Args:
         df_val: Validation DataFrame with features + prices
         tactical_preds: Tactical ML predictions (aligned with df_val)
-        strategic_meta_params: List of meta-param dicts per row (from strategic ML)
         config: Optional config object for thresholds
 
     Returns:
@@ -747,10 +745,84 @@ def run_simulation(
 
     # Align predictions with validation data
     # tactical_preds may have NaN for warmup period
-    min_len = min(len(df_val), len(tactical_preds), len(strategic_meta_params))
-    df_val = df_val.iloc[-min_len:].copy() if min_len < len(df_val) else df_val
-    tactical_preds = tactical_preds.iloc[-min_len:] if min_len < len(tactical_preds) else tactical_preds
-    strategic_meta_params = strategic_meta_params[-min_len:] if min_len < len(strategic_meta_params) else strategic_meta_params
+    min_len = min(len(df_val), len(tactical_preds))
+
+    # Generate decision-model-derived meta-params per row (no strategic model)
+    aligned_meta_params = []
+    for _, row in df_val.iterrows():
+        vol_12 = row.get("vol_12", 0.0)
+        vol_48 = row.get("vol_48", 0.0)
+        vol_ratio = vol_12 / max(vol_48, 1e-8)
+        abs_vol_ratio = float(row.get("abs_vol_ratio", 1.0) or 1.0)
+
+        if vol_ratio < 1.0:
+            regime = "trend"
+        elif vol_ratio < 1.6:
+            regime = "high_vol"
+        else:
+            regime = "chop"
+
+        base = {
+            "recommended_leverage": {"trend": 5.0, "high_vol": 2.0, "chop": 1.0}[regime],
+            "max_exposure_frac": 0.4 if vol_ratio > 1.6 else (0.7 if vol_ratio > 1.0 else 1.0),
+            "stake_long_frac": {k: v*vol_scale for k, v in base.items()},
+            "stake_short_frac": {k: v*vol_scale for k, v in base.items()},
+            "stop_loss_frac": max(base["sl"], min(1.5 * (float(row.get("atr14", 0.0) or 0.0) / max(float(row.get("close", 1.0) or 1e-8, 0.0)), 0.0)), 0.05),
+            "take_profit_frac": base["sl"] * 2.0,
+            "max_hold_hours": base["hold"],
+            "regime": regime,
+        }
+        # Compute vol_scale from adaptive threshold
+        thr = threshold
+        if adaptive_enabled and not np.isnan(pred):
+            pred_history.append(float(pred))
+            if len(pred_history) > lookback:
+                pred_history = pred_history[-lookback:]
+            thr = adaptive_threshold(
+                pd.Series(pred_history),
+                lookback=lookback,
+                quantile=quantile,
+                min_threshold=min_thr,
+                max_threshold=max_thr,
+                fallback=threshold,
+            )
+        # Use current prediction for adaptive threshold
+        if np.isnan(pred):
+            signal = "hold"
+        elif pred > thr:
+            signal = "long"
+        elif pred < -thr:
+            signal = "short"
+        else:
+            signal = "hold"
+
+        # Regime gate: skip entries in choppy markets (only trend/high_vol)
+        row_regime = df_val.iloc[i].get("regime", "trend")
+        if signal in ("long", "short") and row_regime == "chop":
+            signal = "hold"
+
+        # Phase 2: extreme-volatility gate (entry only)
+        if signal in ("long", "short") and gate_extreme_vol:
+            row = df_val.iloc[i]
+            vol_12 = row.get("vol_12", 0.0)
+            vol_48 = row.get("vol_48", 0.0)
+            vol_ratio = vol_12 / max(vol_48, 1e-8)
+            if classify_vol_state(vol_ratio, extreme_vol_ratio) == "extreme":
+                signal = "hold"
+
+        # Build meta record for this row
+        meta_record = {
+            "recommended_leverage": base["recommended_leverage"],
+            "max_exposure_frac": max_exposure,
+            "stake_long_frac": base["stake_long"] * vol_scale,
+            "stake_short_frac": base["stake_short"] * vol_scale,
+            "stop_loss_frac": sl_frac,
+            "take_profit_frac": tp_frac,
+            "max_hold_hours": base["hold"],
+            "regime": regime,
+        }
+
+        aligned_meta_params.append(meta_record)
 
     # Initialize broker
     broker = MockBroker(
@@ -762,16 +834,6 @@ def run_simulation(
 
     # Get threshold (static fallback used when adaptive disabled / insufficient data)
     threshold = getattr(config, 'ABSOLUTE_THRESHOLD', ABSOLUTE_THRESHOLD) if config else ABSOLUTE_THRESHOLD
-
-    # Phase 2: adaptive threshold state
-    adaptive_enabled = bool(_cfg_flag("ADAPTIVE_THRESHOLD_ENABLED", True, config))
-    pred_history: List[float] = []
-    lookback = int(_cfg_flag("ADAPTIVE_LOOKBACK", 200, config))
-    quantile = float(_cfg_flag("ADAPTIVE_QUANTILE", 0.95, config))
-    min_thr = float(_cfg_flag("ADAPTIVE_MIN_THRESHOLD", 0.002, config))
-    max_thr = float(_cfg_flag("ADAPTIVE_MAX_THRESHOLD", 0.02, config))
-    extreme_vol_ratio = float(_cfg_flag("EXTREME_VOL_RATIO", 1.8, config))
-    gate_extreme_vol = bool(_cfg_flag("GATE_EXTREME_VOL", True, config))
 
     # Run simulation
     for i in range(len(df_val)):
@@ -817,15 +879,12 @@ def run_simulation(
             if classify_vol_state(vol_ratio, extreme_vol_ratio) == "extreme":
                 signal = "hold"
 
-        # Get strategic meta-params
-        meta = strategic_meta_params[i] if i < len(strategic_meta_params) else {}
-
         # Update current trade's tactical_pred if entering
         if broker.current_trade is not None and 'tactical_pred' in broker.current_trade:
             broker.current_trade['tactical_pred'] = round(float(pred), 6)
 
         # Step broker
-        broker.step(i, signal, meta)
+        broker.step(i, signal, aligned_meta_params[i])
 
     # Close any open position at end
     broker.close_all()

@@ -595,7 +595,6 @@ class DualMLStrategy:
         self,
         df_val: pd.DataFrame,
         tactical_preds: pd.Series,
-        strategic_meta_params: List[Dict],
     ) -> Tuple[pd.DataFrame, Dict[str, float]]:
         """
         Run simulation on validation data using pre-computed predictions.
@@ -852,7 +851,7 @@ class DualMLStrategy:
             max_hold_hours=meta.get("max_hold_hours", MAX_HOLD_HOURS_DEFAULT),
             regime=meta.get("regime", "trend"),
             tactical_pred=self._last_tactical_pred,
-            strategic_params=meta.copy(),
+            decision_meta=meta.copy(),
             equity_before=self.broker.get_equity(),
         )
 
@@ -2842,7 +2841,7 @@ class DualMLStrategy:
             max_hold_hours=self.current_meta["max_hold_hours"],
             regime=self.current_meta["regime"],
             tactical_pred=self._last_tactical_pred,
-            strategic_params=self.current_meta.copy(),
+            decision_meta=self.current_meta.copy(),
             equity_before=self.broker.get_equity(),
         )
 

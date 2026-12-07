@@ -3,7 +3,7 @@
 Dual-ML Bitcoin Trading Bot - Main Entry Point.
 
 Modes:
-  - train: Train tactical + strategic models on historical data
+  - train: Train tactical model on historical data
   - simulate: Run backtest on validation data
   - live: Run live trading on Binance testnet (reads API keys from .env)
   - compare: Compare simulation vs demo trading logs
@@ -180,7 +180,6 @@ def simulate_mode(args):
     trades_df, metrics, equity_curve = run_simulation(
         df_val,
         tactical_preds,
-        aligned_meta_params,
     )
 
     # Save results

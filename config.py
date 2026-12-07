@@ -131,7 +131,7 @@ INITIAL_EQUITY = 1.0          # Start with 1.0 (100%)
 WALKFORWARD_RETRAIN_EVERY = 24     # how often LIVE retrains, in live iterations (~1h at --sleep 60)
 WALKFORWARD_RETRAIN_EVERY_CANDLES = 1   # how often SIM retrains, in 15m candles (mirrors live)
 
-# Live model hot-swap: reload tactical/strategic models from disk this often
+# Live model hot-swap: reload tactical model from disk this often
 # (in iterations) so newly trained models are picked up without a restart.
 MODEL_REFRESH_EVERY = 50
 
