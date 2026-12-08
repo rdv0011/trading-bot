@@ -1164,7 +1164,9 @@ class DualMLStrategy:
                         self.current_meta["stake_long_frac"] = refined.stake_long_frac
                     if refined.stake_short_frac > 0:
                         self.current_meta["stake_short_frac"] = refined.stake_short_frac
-                    if refined.max_hold_hours > 0:
+                    # Freeze max_hold_hours at entry/adoption: only update when flat
+                    # (position == 0) so we don't reset it from current regime during trade
+                    if refined.max_hold_hours > 0 and self.position == 0:
                         self.current_meta["max_hold_hours"] = refined.max_hold_hours
                     if refined.recommended_leverage > 0:
                         self.current_meta["recommended_leverage"] = refined.recommended_leverage
@@ -2113,14 +2115,33 @@ class DualMLStrategy:
         if self.position == 0:
             return None
 
-        # Time-based exit
+        # Time-based exit with favorable-progress extension
+        # Freeze-at-entry max_hold_hours comes from current_meta (not updated during trade)
+        # but allow extension if position is profitable with favorable trend
+        max_hold_eff = self.current_meta.get("max_hold_hours", MAX_HOLD_HOURS_DEFAULT)
+        hours_held = 0.0
         if self.entry_time is not None:
             hours_held = (current_time - self.entry_time).total_seconds() / 3600
-            if hours_held >= self.current_meta["max_hold_hours"]:
+            # Favorable-progress/trend-aligned extension
+            # If profitable and current regime is trend, extend hold by 50% (up to 2x)
+            if self.entry_price > 0:
+                if self.position > 0:
+                    pnl_pct_local = (current_price - self.entry_price) / self.entry_price
+                else:
+                    pnl_pct_local = (self.entry_price - current_price) / self.entry_price
+                current_regime = self.current_meta.get("regime", "chop")
+                # Extend only if profitable AND trend regime (favorable)
+                if pnl_pct_local > 0 and current_regime == "trend":
+                    # Extend by 50% of base hold, capped at 2x base hold
+                    extended_hold = max_hold_eff * 1.5
+                    max_allowed = max_hold_eff * 2.0
+                    max_hold_eff = min(extended_hold, max_allowed)
+            if hours_held >= max_hold_eff:
                 return "max_hold"
 
-        # Stop loss / Take profit with time-weighted tightening
+        # Stop loss / Take profit with time-weighted tightening (restricted)
         # After TIME_WEIGHTED_SL_TRIGGER of max_hold_hours, tighten SL to limit prolonged losses
+        # BUT only for losing/stagnant positions — NOT for profitable trailing-protected ones
         # Use a separate variable to avoid mutating the original SL fraction used by trailing stop
         sl_frac = self.current_meta.get("stop_loss_frac", STOP_LOSS_FRAC_DEFAULT)
         sl_frac_tightened = sl_frac
@@ -2130,14 +2151,23 @@ class DualMLStrategy:
             if _cfg_flag("TIME_WEIGHTED_SL_ENABLED", True, self.config):
                 trigger_pct = float(_cfg_flag("TIME_WEIGHTED_SL_TRIGGER", 0.75, self.config))
                 if hours_held >= max_hold * trigger_pct:
-                    if _cfg_flag("TIME_WEIGHTED_SL_PROGRESSIVE", True, self.config):
-                        # Progressive: linear from 0% at trigger → 50% at 100% max_hold
-                        progress = (hours_held - max_hold * trigger_pct) / (max_hold * (1 - trigger_pct))
-                        progress = min(max(progress, 0.0), 1.0)
-                        sl_frac_tightened = sl_frac * (1 - 0.5 * progress)  # 100% → 50%
+                    # Restrict tightening to losing or stagnant positions only
+                    # Check if position is profitable (would mean trailing stop is active)
+                    if self.position > 0:
+                        pnl_pct_local = (current_price - self.entry_price) / self.entry_price if self.entry_price > 0 else 0
                     else:
-                        # Immediate: halve at trigger point
-                        sl_frac_tightened = sl_frac * 0.5
+                        pnl_pct_local = (self.entry_price - current_price) / self.entry_price if self.entry_price > 0 else 0
+                    # Only tighten if NOT profitable (losing/stagnant)
+                    # Profitable positions are protected by trailing stop instead
+                    if pnl_pct_local <= 0:
+                        if _cfg_flag("TIME_WEIGHTED_SL_PROGRESSIVE", True, self.config):
+                            # Progressive: linear from 0% at trigger → 50% at 100% max_hold
+                            progress = (hours_held - max_hold * trigger_pct) / (max_hold * (1 - trigger_pct))
+                            progress = min(max(progress, 0.0), 1.0)
+                            sl_frac_tightened = sl_frac * (1 - 0.5 * progress)  # 100% → 50%
+                        else:
+                            # Immediate: halve at trigger point
+                            sl_frac_tightened = sl_frac * 0.5
 
         # Calculate SL/TP prices based on position direction
         # TP uses the dynamic volatility-adjusted fraction so that TP executes

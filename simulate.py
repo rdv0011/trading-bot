@@ -122,28 +122,70 @@ class MockBroker:
         if self.position == 0:
             return None
 
-        # Time-based exit
+        # Time-based exit with favorable-progress extension
+        # Freeze-at-entry max_hold_hours comes from current_meta (not updated during trade)
+        # but allow extension if position is profitable with favorable trend
+        max_hold_eff = self.current_meta.get("max_hold_hours", MAX_HOLD_HOURS_DEFAULT)
+        hours_held = 0.0
         if self.entry_time is not None:
             hours_held = (self.df.index[idx] - self.entry_time).total_seconds() / 3600
-            if hours_held >= self.current_meta["max_hold_hours"]:
+            # Favorable-progress/trend-aligned extension
+            if self.entry_price > 0:
+                if self.position > 0:
+                    pnl_pct_local = (current_price - self.entry_price) / self.entry_price
+                else:
+                    pnl_pct_local = (self.entry_price - current_price) / self.entry_price
+                current_regime = self.current_meta.get("regime", "chop")
+                # Extend only if profitable AND trend regime (favorable)
+                if pnl_pct_local > 0 and current_regime == "trend":
+                    # Extend by 50% of base hold, capped at 2x base hold
+                    extended_hold = max_hold_eff * 1.5
+                    max_allowed = max_hold_eff * 2.0
+                    max_hold_eff = min(extended_hold, max_allowed)
+            if hours_held >= max_hold_eff:
                 return "max_hold"
 
-        # Stop loss / Take profit
+        # Stop loss / Take profit with time-weighted tightening (restricted)
+        # Mirror of strategy._check_exits(): only tighten SL for losing/stagnant positions,
+        # not profitable trailing-protected ones
+        sl_frac = self.current_meta.get("stop_loss_frac", STOP_LOSS_FRAC_DEFAULT)
+        sl_frac_tightened = sl_frac
+        max_hold = self.current_meta.get("max_hold_hours", MAX_HOLD_HOURS_DEFAULT)
+        if hours_held > 0 and _cfg_flag("TIME_WEIGHTED_SL_ENABLED", True):
+            trigger_pct = float(_cfg_flag("TIME_WEIGHTED_SL_TRIGGER", 0.75))
+            if hours_held >= max_hold * trigger_pct:
+                # Restrict tightening to losing or stagnant positions only
+                if self.entry_price > 0:
+                    if self.position > 0:
+                        pnl_pct_local = (current_price - self.entry_price) / self.entry_price
+                    else:
+                        pnl_pct_local = (self.entry_price - current_price) / self.entry_price
+                else:
+                    pnl_pct_local = 0.0
+                # Only tighten if NOT profitable (losing/stagnant)
+                # Profitable positions are protected by trailing stop instead
+                if pnl_pct_local <= 0:
+                    if _cfg_flag("TIME_WEIGHTED_SL_PROGRESSIVE", True):
+                        # Progressive: linear from 0% at trigger → 50% at 100% max_hold
+                        progress = (hours_held - max_hold * trigger_pct) / (max_hold * (1 - trigger_pct))
+                        progress = min(max(progress, 0.0), 1.0)
+                        sl_frac_tightened = sl_frac * (1 - 0.5 * progress)  # 100% → 50%
+                    else:
+                        # Immediate: halve at trigger point
+                        sl_frac_tightened = sl_frac * 0.5
+
+        # Stop loss / Take profit (using tightened SL)
         if self.position > 0:  # Long
-            # SL: price dropped below entry * (1 - sl)
-            sl_price = self.entry_price * (1 - self.current_meta["stop_loss_frac"])
+            sl_price = self.entry_price * (1 - sl_frac_tightened)
             if current_price <= sl_price:
                 return "sl"
-            # TP: price rose above entry * (1 + tp)
             tp_price = self.entry_price * (1 + self.current_meta["take_profit_frac"])
             if current_price >= tp_price:
                 return "tp"
         else:  # Short
-            # SL: price rose above entry * (1 + sl)
-            sl_price = self.entry_price * (1 + self.current_meta["stop_loss_frac"])
+            sl_price = self.entry_price * (1 + sl_frac_tightened)
             if current_price >= sl_price:
                 return "sl"
-            # TP: price dropped below entry * (1 - tp)
             tp_price = self.entry_price * (1 - self.current_meta["take_profit_frac"])
             if current_price <= tp_price:
                 return "tp"
@@ -183,7 +225,14 @@ class MockBroker:
 
     def update_meta(self, meta_params: Dict) -> None:
         """Update meta-parameters from DecisionModel."""
-        self.current_meta.update(meta_params)
+        # Freeze max_hold_hours at entry/adoption: only update when flat
+        # (position == 0) so we don't reset it from current regime during trade
+        if self.position == 0:
+            self.current_meta.update(meta_params)
+        else:
+            # In position: update all params except max_hold_hours (frozen at entry)
+            meta_params = {k: v for k, v in meta_params.items() if k != "max_hold_hours"}
+            self.current_meta.update(meta_params)
 
     def update_sl_order(self, symbol: str, new_sl_price: float, threshold: float = 0.005) -> bool:
         """Mock: no-op for simulation."""

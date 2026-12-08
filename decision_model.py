@@ -36,6 +36,13 @@ REGIME_STAKE_MULT = {
 # Volatility state → scale-up modifier
 VOL_MOD = {"low": 1.2, "normal": 1.0, "high": 0.7, "extreme": 0.4}
 
+# Regime → max hold hours (mirrors config.REGIME_MAX_HOLD)
+REGIME_MAX_HOLD = {"trend": 8.0, "high_vol": 2.0, "chop": 4.0}
+# Expected ATR-based candles to reach TP (used to estimate time-to-TP)
+EXPECTED_TP_ATR_MULT = 2.0
+# Bar period in hours for time-to-TP conversion (tactical TF)
+BAR_PERIOD_HOURS = 1.0
+
 
 @dataclass
 class RefinedDecision:
@@ -158,6 +165,31 @@ class DecisionModel:
         tp_frac = min(tp_frac, self._tp_cap)
         sl_frac = min(sl_frac, self._sl_soft_cap)
         return tp_frac, sl_frac
+
+    # -----------------------------------------------------------------
+    def _compute_max_hold_hours(self, regime: str, atr14: float,
+                                entry_price: float, tp_frac: float) -> float:
+        """Compute max hold hours from regime base + ATR-based expected time-to-TP.
+
+        - Base: regime-specific cap (trend=8h, high_vol=2h, chop=4h)
+        - Extension: if we can estimate how long it should take price to reach TP
+          based on ATR momentum, use the larger of base or expected time, so the
+          model can hold longer in trending markets where TP may need more time.
+        """
+        # Regime base hold (4h = MAX_HOLD_HOURS_DEFAULT fallback)
+        base_hold = REGIME_MAX_HOLD.get(regime, 4.0)
+
+        # If we have ATR and TP fraction, estimate expected time to reach TP
+        if atr14 > 0 and tp_frac > 0:
+            atr_frac = atr14 / max(entry_price, 1e-8)
+            # Expected bars to reach TP: tp_frac / (atr_frac * expected_atr_mult_to_tp)
+            # A higher multiplier means we expect TP to take longer (more bars)
+            expected_tp_bars = tp_frac / (atr_frac * EXPECTED_TP_ATR_MULT)
+            expected_tp_hours = expected_tp_bars * BAR_PERIOD_HOURS
+            # Use the larger of regime base or expected time, but cap at 48h
+            max_hold = max(base_hold, expected_tp_hours)
+            return min(max_hold, 48.0)
+        return base_hold
 
     # -----------------------------------------------------------------
     def refine(
@@ -301,6 +333,11 @@ class DecisionModel:
         regime_lev_map = {"trend": 5.0, "high_vol": 2.0, "chop": 1.0}
         recommended_leverage = regime_lev_map.get(regime, 1.0)
 
+        # 9️⃣ Compute max_hold_hours from regime + ATR-based expected time-to-TP
+        max_hold_hours = self._compute_max_hold_hours(
+            regime, atr14, entry_price, tp_frac
+        )
+
         return RefinedDecision(
             enter=True,
             side=("long" if tactical_pred > 0 else "short" if tactical_pred < 0 else None),
@@ -317,6 +354,7 @@ class DecisionModel:
             scale_up_frac=scale_up_frac,
             partial_tp_frac=partial_tp_frac,
             recommended_leverage=recommended_leverage,
+            max_hold_hours=max_hold_hours,
         )
 
     @staticmethod
