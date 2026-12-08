@@ -341,7 +341,7 @@ class MockBroker:
             max_hold_hours=self.current_meta["max_hold_hours"],
             regime=self.current_meta["regime"],
             tactical_pred=0.0,
-            decision_params=self.current_meta.copy(),
+            decision_meta=self.current_meta.copy(),
             equity_before=self.entry_equity,
         )
 

@@ -352,7 +352,7 @@ def log_trade_entry(
         "funding_frac": "",
         "total_cost_frac": "",
         "tactical_pred": round(tactical_pred, 6),
-        "decision_meta": json.dumps(decision_params) if decision_params else "",
+        "decision_meta": json.dumps(decision_meta) if decision_meta else "",
         "_notional": notional,
     }
 
