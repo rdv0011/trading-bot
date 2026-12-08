@@ -167,6 +167,11 @@ def make_features_df(
     df['atr14'] = df['tr'].rolling(ATR_PERIOD).mean()
     df['vol_12'] = df['ret1'].rolling(12).std()
     df['vol_48'] = df['ret1'].rolling(48).std()
+    # ATR-based volatility features (price-normalised, so model can learn
+    # tighter stops/takes across price regimes)
+    df['atr14_pct'] = df['atr14'] / df['close'].clip(lower=1e-8)
+    df['vol_ratio'] = df['vol_12'] / df['vol_48'].clip(lower=1e-8)
+    df['atr14_change_12'] = df['atr14'] / df['atr14'].shift(12).clip(lower=1e-8) - 1.0
 
     # Cyclical time encoding
     hours = df.index.hour + df.index.minute / 60
