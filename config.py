@@ -61,7 +61,7 @@ ATR_PERIOD = 14                                          # Average True Range
 # Early stopping can stop at iteration 0 (1 tree) when the validation metric
 # is noisy or the dataset is small.  Models below this threshold predict
 # ~constant values and never cross the signal threshold.
-MIN_TREES = 5
+MIN_TREES = 50
 
 # Tactical ML (15m, retrained every candle)
 TACTICAL_MODEL_PARAMS = {
