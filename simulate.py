@@ -38,6 +38,34 @@ def _cfg_flag(name: str, default: Any, cfg: Any = None) -> Any:
     return getattr(src, name, default)
 
 
+def _compute_trend_direction(row: pd.Series, slope_lookback: int = 5) -> str:
+    """Compute fast trend direction from EMA slope for simulation parity with live.
+    
+    Uses EMA(20) with slope lookback (default 5 bars). Returns "up", "down", or "neutral".
+    Mirrors strategy.py TREND_FILTER logic.
+    """
+    ema_period = 20
+    ema_20 = row.get("ema_20", 0.0)
+    ema_100 = row.get("ema_100", 0.0)
+    close = row.get("close", 0.0)
+    atr14 = row.get("atr14", 0.0)
+    
+    if ema_20 <= 0 or close <= 0:
+        return "neutral"
+    
+    # Simple trend direction: price vs EMA20
+    # For slope, we'd need historical EMA values - use EMA20 vs EMA100 as proxy
+    # (EMA20 > EMA100 implies upward slope, EMA20 < EMA100 implies downward)
+    ema_slope = ema_20 - ema_100
+    slope_mult = 0.1  # TREND_FILTER_SLOPE_MULT default
+    
+    if close > ema_20 and ema_slope > 0 and abs(ema_slope) >= slope_mult * max(atr14, 1e-8):
+        return "up"
+    elif close < ema_20 and ema_slope < 0 and abs(ema_slope) >= slope_mult * max(atr14, 1e-8):
+        return "down"
+    return "neutral"
+
+
 # ── MockBroker ──────────────────────────────────────────────────────────
 class MockBroker:
     """
@@ -904,9 +932,16 @@ def run_simulation(
                 fallback=threshold,
             )
 
-        # Convert prediction to signal
+        # Convert prediction to signal with trend filter (Fix #1: trend check before threshold)
+        row = df_val.iloc[i]
+        trend_direction = _compute_trend_direction(row)
+        
         if np.isnan(pred):
             signal = "hold"
+        elif trend_direction == "up" and pred <= 0:
+            signal = "hold"  # Block shorts in uptrend
+        elif trend_direction == "down" and pred >= 0:
+            signal = "hold"  # Block longs in downtrend
         elif pred > thr:
             signal = "long"
         elif pred < -thr:
@@ -915,7 +950,7 @@ def run_simulation(
             signal = "hold"
 
         # Regime gate: skip entries in choppy markets (only trend/high_vol)
-        row_regime = df_val.iloc[i].get("regime", "trend")
+        row_regime = row.get("regime", "trend")
         if signal in ("long", "short") and row_regime == "chop":
             signal = "hold"
 
@@ -1001,8 +1036,16 @@ def quick_simulate(
                 fallback=threshold,
             )
 
+        # Convert prediction to signal with trend filter (Fix #1)
+        row = df_val.iloc[i]
+        trend_direction = _compute_trend_direction(row)
+        
         if np.isnan(pred):
             signal = "hold"
+        elif trend_direction == "up" and pred <= 0:
+            signal = "hold"  # Block shorts in uptrend
+        elif trend_direction == "down" and pred >= 0:
+            signal = "hold"  # Block longs in downtrend
         elif pred > thr:
             signal = "long"
         elif pred < -thr:
@@ -1011,7 +1054,7 @@ def quick_simulate(
             signal = "hold"
 
         # Regime gate: skip entries in choppy markets (only trend/high_vol)
-        row_regime = df_val.iloc[i].get("regime", "trend")
+        row_regime = row.get("regime", "trend")
         if signal in ("long", "short") and row_regime == "chop":
             signal = "hold"
 

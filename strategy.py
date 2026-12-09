@@ -244,17 +244,18 @@ def prediction_to_signal(
     if np.isnan(pred):
         return "hold"
 
-    # Check threshold first to determine signal strength
-    if pred > threshold:
-        return "long"
-    if pred < -short_threshold:
-        return "short"
-
-    # Apply trend filter if enabled and trend is not neutral
+    # Apply trend filter BEFORE threshold check so strong counter-trend
+    # signals are actually blocked (Fix #1: was returning early before trend check)
     if trend_direction == "up" and pred <= 0:
         return "hold"  # Block shorts in uptrend
     if trend_direction == "down" and pred >= 0:
         return "hold"  # Block longs in downtrend
+
+    # Check threshold after trend alignment
+    if pred > threshold:
+        return "long"
+    if pred < -short_threshold:
+        return "short"
 
     return "hold"
 
@@ -1414,10 +1415,9 @@ class DualMLStrategy:
                     self._exit_position("weak_reversal", current_price, now)
                 elif self._last_refined_decision.exit_action == "partial_close":
                     # Partial close driven by the model (weak local flip).
-                    # Reduce the position size without touching the R-multiple
-                    # partial-exit bookkeeping (those track profit-taking levels,
-                    # not flip-driven de-risking).
-                    frac = float(self._last_refined_decision.partial_tp_frac or self._last_refined_decision.exit_frac or 0.0)
+                    # Use exit_frac (0.33 for weak reversal) not partial_tp_frac
+                    # which is for profit-taking R-multiples (Fix #2).
+                    frac = float(self._last_refined_decision.exit_frac or 0.0)
                     if 0.0 < frac < 1.0:
                         fill_price = self.broker.close_position_fraction(
                             self.broker.symbol, fraction=frac
@@ -1435,8 +1435,13 @@ class DualMLStrategy:
                                 f"remaining_qty={self._initial_qty:.6f}"
                             )
                         else:
-                            log_warning("DecisionModel partial close failed (no fill)")
-                return
+                            # Fix #2b: if qty below minimum, escalate to full close
+                            log_warning("DecisionModel partial close failed (no fill); escalating to full close")
+                            self._exit_position("weak_reversal", current_price, now)
+                    else:
+                        log_warning(f"DecisionModel partial close: invalid frac={frac}; escalating to full close")
+                        self._exit_position("weak_reversal", current_price, now)
+                # Fix #3: don't return early - continue to trailing sync below
             elif self._last_exit_trigger == "trend_fade":
                 # Optional: handle trend fade by tightening SL or exiting
                 # For now we'll just log and continue - could implement partial close here
