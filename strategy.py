@@ -1866,7 +1866,11 @@ class DualMLStrategy:
             if atr14 > 1000:
                 dynamic_threshold = min(vanish_clamp_max, vanish_base_threshold * (atr14 / 1000.0))
         
+        # DEBUG: log vanish metrics
+        log_info(f"[LIQ DEBUG] vanish_pct={snap.get('vanish_pct', 0):.1f}% dynamic_thresh={dynamic_threshold:.1f}% atr14={atr14} base={vanish_base_threshold} clamp={vanish_clamp_max}")
+        
         if snap["vanish_pct"] > float(dynamic_threshold):
+            log_warning(f"GATE liq: vanish blocked entry (vanish_pct={snap.get('vanish_pct', 0):.1f}% > {dynamic_threshold:.1f}%)")
             return "vanish"
         
         # Orderbook imbalance check (bid/ask depth ratio)
