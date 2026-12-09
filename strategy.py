@@ -1855,19 +1855,17 @@ class DualMLStrategy:
         # Market-based dynamic vanish threshold (adapted params from ParameterAdaptor)
         vanish_base_threshold = float(_cfg_flag("LIQ_VANISH_BASE_THRESHOLD", 75.0, self.config))
         vanish_clamp_max = float(_cfg_flag("LIQ_VANISH_CLAMP_MAX", 95.0, self.config))
+        vanish_ref_atr = float(_cfg_flag("LIQ_VANISH_REF_ATR", 800.0, self.config))
         atr14 = self._last_atr14  # float, must be available
         if atr14 is None or atr14 <= 0:
             dynamic_threshold = vanish_base_threshold
         else:
-            # ATR-adjusted: when ATR is high (volatile markets), vanish threshold widens
-            # so entries aren't blocked by temporary liquidity noise
-            dynamic_threshold = vanish_base_threshold
-            # Simple widening: if ATR > 1000, widen threshold up to clamp_max
-            if atr14 > 1000:
-                dynamic_threshold = min(vanish_clamp_max, vanish_base_threshold * (atr14 / 1000.0))
-        
-        # DEBUG: log vanish metrics
-        log_info(f"[LIQ DEBUG] vanish_pct={snap.get('vanish_pct', 0):.1f}% dynamic_thresh={dynamic_threshold:.1f}% atr14={atr14} base={vanish_base_threshold} clamp={vanish_clamp_max}")
+            # ATR-adjusted: scale threshold with ATR so normal volatility doesn't block entries
+            # At ATR=ref_atr, threshold = base_threshold
+            # At lower ATR, threshold decreases (min 50% of base)
+            # At higher ATR, threshold increases (max clamp_max)
+            dynamic_threshold = vanish_base_threshold * (atr14 / vanish_ref_atr)
+            dynamic_threshold = min(vanish_clamp_max, max(vanish_base_threshold * 0.5, dynamic_threshold))
         
         if snap["vanish_pct"] > float(dynamic_threshold):
             log_warning(f"GATE liq: vanish blocked entry (vanish_pct={snap.get('vanish_pct', 0):.1f}% > {dynamic_threshold:.1f}%)")
