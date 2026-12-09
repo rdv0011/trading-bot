@@ -1554,7 +1554,7 @@ class DualMLStrategy:
                 else "halt_regime" if self.current_meta.get("regime") == "halt"
                 else "chop_gate" if self.current_meta.get("regime") == "chop"
                 else "below_thr" if np.isnan(pred) or abs(pred) <= thr
-                else "nan_pred"
+                else "gate_blocked"  # pred exceeds threshold but signal=hold (trend/cooldown/spread/etc.)
             )
 
             # Log offending feature values when absolute volume collapses below critical threshold.
