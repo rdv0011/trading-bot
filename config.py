@@ -343,6 +343,9 @@ CONFIRM_15M_RSI_MIN_LONG = 40.0        # RSI must be above this (not oversold) f
 CONFIRM_15M_RSI_MAX_LONG = 70.0        # RSI must be below this (not overbought) for long
 CONFIRM_15M_RSI_MIN_SHORT = 25.0       # RSI must be above this (not oversold) for short
 CONFIRM_15M_RSI_MAX_SHORT = 65.0       # RSI must be below this (not overbought) for short (relaxed from 50)
+# Relaxed thresholds for trending markets (regime="trend")
+CONFIRM_15M_RSI_MAX_LONG_TREND = 80.0   # allow higher RSI in strong uptrends
+CONFIRM_15M_RSI_MIN_SHORT_TREND = 20.0  # allow lower RSI in strong downtrends
 CONFIRM_15M_VOLUME_MIN_ZSCORE = -1.0    # require volume spike above this z-score (relaxed to allow entries)
 CONFIRM_15M_MOMENTUM_MIN = 0.0000       # min abs momentum (|pct_change|) required (relaxed to allow entries)
 

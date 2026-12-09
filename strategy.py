@@ -58,6 +58,7 @@ from config import (
     CONFIRM_15M_ENABLED, CONFIRM_15M_TF, CONFIRM_15M_LIMIT, CONFIRM_15M_RSI_PERIOD,
     CONFIRM_15M_RSI_MIN_LONG, CONFIRM_15M_RSI_MAX_LONG, CONFIRM_15M_RSI_MIN_SHORT,
     CONFIRM_15M_RSI_MAX_SHORT, CONFIRM_15M_VOLUME_MIN_ZSCORE, CONFIRM_15M_MOMENTUM_MIN,
+    CONFIRM_15M_RSI_MAX_LONG_TREND, CONFIRM_15M_RSI_MIN_SHORT_TREND,
     is_testnet_env,
 )
 from logger import log_info, log_debug, log_warning, log_error, log_trade_entry, log_trade_exit, log_equity, log_cost_summary, log_edge_summary
@@ -2763,10 +2764,18 @@ class DualMLStrategy:
         # RSI regime checks (validate on the *latest* 15m candle).
         # Longs: RSI must be in neutral zone (not oversold / not overbought).
         # Shorts: RSI must be extended (overbought >= MAX or oversold <= MIN).
+        # In trending markets, relax RSI bounds to allow trend-following entries.
+        regime = self.current_meta.get("regime", "unknown")
+        is_trend = (regime == "trend")
+        
         rsi_min_long = getattr(self, "_adapted_rsi_min_long", CONFIRM_15M_RSI_MIN_LONG)
         rsi_max_long = getattr(self, "_adapted_rsi_max_long", CONFIRM_15M_RSI_MAX_LONG)
         rsi_min_short = getattr(self, "_adapted_rsi_min_short", CONFIRM_15M_RSI_MIN_SHORT)
         rsi_max_short = getattr(self, "_adapted_rsi_max_short", CONFIRM_15M_RSI_MAX_SHORT)
+        
+        if is_trend:
+            rsi_max_long = max(rsi_max_long, CONFIRM_15M_RSI_MAX_LONG_TREND)
+            rsi_min_short = min(rsi_min_short, CONFIRM_15M_RSI_MIN_SHORT_TREND)
 
         if side == "long":
             rsi_ok = (rsi_last >= rsi_min_long) and (rsi_last <= rsi_max_long)
