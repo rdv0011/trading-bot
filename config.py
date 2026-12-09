@@ -379,7 +379,7 @@ ABS_VOL_RATIO_ROLLING_WINDOW = 48          # rolling window for median (candles)
 
 # ── Signal Thresholds ──────────────────────────────────────────────────
 # Tactical signal threshold (absolute; used when ADAPTIVE_THRESHOLD_ENABLED=False)
-ABSOLUTE_THRESHOLD = 0.006          # Minimum prediction to trigger LONG (fallback)
+ABSOLUTE_THRESHOLD = 0.002          # Minimum prediction to trigger LONG (fallback) - lowered from 0.006
 ABSOLUTE_THRESHOLD_SHORT = 0.0005    # Minimum prediction magnitude to trigger SHORT — LOWERED
 
 # Adaptive threshold bounds
