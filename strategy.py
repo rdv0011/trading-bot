@@ -248,8 +248,10 @@ def prediction_to_signal(
     # Apply trend filter BEFORE threshold check so strong counter-trend
     # signals are actually blocked (Fix #1: was returning early before trend check)
     if trend_direction == "up" and pred <= 0:
+        log_debug(f"[TREND BLOCK] trend=up blocking short pred={pred:+.6f}")
         return "hold"  # Block shorts in uptrend
     if trend_direction == "down" and pred >= 0:
+        log_debug(f"[TREND BLOCK] trend=down blocking long pred={pred:+.6f}")
         return "hold"  # Block longs in downtrend
 
     # Check threshold after trend alignment
@@ -1314,10 +1316,10 @@ class DualMLStrategy:
                         trend_direction = "down"
                     # If price near EMA, keep EMA-based direction
 
-                log_debug(
+                log_info(
                     f"[TREND FILTER] EMA({ema_period})={ema:.2f}, price={current_price:.2f}, "
                     f"ema_slope={ema_slope:+.2f} ({slope_lookback}b), vol_ratio={vol_ratio:.2f}, "
-                    f"trend={trend_direction}"
+                    f"fast_trend={fast_trend_from_model}, trend={trend_direction}"
                 )
 
         # Stash latest ATR14 for the trailing stop (Phase 2)
