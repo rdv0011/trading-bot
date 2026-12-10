@@ -269,8 +269,8 @@ def live_mode(args):
         from orderbook import OrderBookRecorder
         liquidity_monitor = OrderBookRecorder(
             symbol=SYMBOL,
-            top_n_vanish=10,  # Reduced from 25 - top 10 levels per side are enough for vanish detection
-            vanish_interval=15.0,  # Increased from 10s - longer interval reduces noise
+            top_n_vanish=20,  # Increased from 10 - more levels for stable vanish calc in volatile markets
+            vanish_interval=20.0,  # Increased from 15s - longer interval reduces noise
         )
         liquidity_monitor.start()
         log_info("Liquidity recorder started (mainnet WS orderbook)")
