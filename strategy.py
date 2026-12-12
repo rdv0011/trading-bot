@@ -1131,13 +1131,23 @@ class DualMLStrategy:
             if current_price > 0:
                 self._exit_position("circuit_breaker", current_price, datetime.now())
 
-    def _apply_decision_model(self, last_row: pd.Series, tactical_pred: float) -> Optional[RefinedDecision]:
+    def _apply_decision_model(
+        self,
+        last_row: pd.Series,
+        tactical_pred: float,
+        trend_direction: str = "neutral",
+        threshold: float = 0.0,
+    ) -> Optional[RefinedDecision]:
         """
         Model-centric meta-parameter computation (replaces _update_meta_params_heuristic).
 
         Uses the DecisionModel to derive regime, stake/TP/SL fractions, leverage,
         and max_hold from market features. Falls back to the heuristic if no
         DecisionModel is configured or if refinement fails.
+
+        Fix: Suppress weak_reversal exit when position is trend-aligned AND
+        prediction magnitude is below threshold (noise). This prevents
+        premature exits on trend-aligned trades due to brief prediction flips.
         """
         if self.decision_model is not None:
             # Build a features dict from the latest candle row
@@ -1160,6 +1170,30 @@ class DualMLStrategy:
                     position=self.position,
                 )
                 if refined is not None:
+                    # ── Fix: Suppress weak_reversal on trend-aligned noise ──
+                    # If position is trend-aligned (short in downtrend, long in uptrend)
+                    # and the prediction flipped but is BELOW threshold (noise),
+                    # don't trigger weak_reversal exit. Let trailing stop handle it.
+                    if (
+                        refined.exit_trigger == "weak_reversal"
+                        and self.position != 0
+                        and threshold > 0
+                        and abs(tactical_pred) < threshold
+                    ):
+                        pos_sign = 1.0 if self.position > 0 else -1.0
+                        trend_sign = 1.0 if trend_direction == "up" else (-1.0 if trend_direction == "down" else 0.0)
+                        # Position aligned with trend: don't exit on noise
+                        if pos_sign == trend_sign and trend_sign != 0.0:
+                            log_debug(
+                                f"[WEAK_REV SUPPRESSED] pos={self.position:+.0f} trend={trend_direction} "
+                                f"pred={tactical_pred:+.6f} thr={threshold:.6f} | "
+                                f"noise flip on trend-aligned trade, letting trailing stop handle"
+                            )
+                            refined.exit_trigger = None
+                            refined.exit_action = "hold"
+                            refined.exit_frac = 1.0
+                    # ──────────────────────────────────────────────────────
+
                     # Apply model-derived meta params
                     if refined.tp_frac > 0 and refined.sl_frac > 0:
                         self.current_meta["take_profit_frac"] = refined.tp_frac
@@ -1361,7 +1395,8 @@ class DualMLStrategy:
             self._drift.reset()
 
         # ── DecisionModel: model-centric meta-params (replaces heuristic) ──
-        self._apply_decision_model(last_row, pred)
+        # Pass trend_direction and threshold for weak_reversal suppression fix
+        self._apply_decision_model(last_row, pred, trend_direction=trend_direction, threshold=thr)
 
         # Fast trend signal from DecisionModel regime (vol_ratio based, reacts in ~12-48 bars)
         # Use this as a quick trend indicator before the slower EMA filter
