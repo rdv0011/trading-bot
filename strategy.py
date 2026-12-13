@@ -1342,13 +1342,15 @@ class DualMLStrategy:
 
                 # DecisionModel regime as primary fast trend signal:
                 # model reacts to trend formation via vol_ratio before EMA catches up.
-                # When model says "trend", trust it and use EMA only for direction.
+                # When model says "trend", trust it but still require EMA slope
+                # confirmation for direction. This prevents false flips during
+                # pullbacks in an uptrend (price < EMA but slope > 0).
                 if fast_trend_from_model:
-                    if current_price > ema:
+                    if current_price > ema and ema_slope > 0:
                         trend_direction = "up"
-                    elif current_price < ema:
+                    elif current_price < ema and ema_slope < 0:
                         trend_direction = "down"
-                    # If price near EMA, keep EMA-based direction
+                    # If price near EMA or slope doesn't confirm, keep EMA-based direction
 
                 log_info(
                     f"[TREND FILTER] EMA({ema_period})={ema:.2f}, price={current_price:.2f}, "
